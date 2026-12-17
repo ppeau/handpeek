@@ -1,0 +1,6 @@
+build/
+dist/
+stage/
+scripts/.frame-target
+.vs/
+.vscode/

@@ -1,0 +1,60 @@
+name: build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux-arm64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install cross toolchain
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++-aarch64-linux-gnu
+      - name: Build
+        run: bash scripts/build-arm64.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: handpeek-linux-arm64
+          path: dist/handpeek-linux-arm64.tar.gz
+
+  windows-x64:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -S . -B build/win64 -A x64
+          cmake --build build/win64 --config Release
+          cmake --install build/win64 --config Release --prefix stage/handpeek
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path stage/handpeek -DestinationPath dist/handpeek-windows-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: handpeek-windows-x64
+          path: dist/handpeek-windows-x64.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-arm64, windows-x64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum handpeek-* > SHA256SUMS && cat SHA256SUMS
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --generate-notes
