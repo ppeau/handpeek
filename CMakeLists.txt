@@ -52,17 +52,26 @@ target_include_directories(openvr_api INTERFACE "${OPENVR_DIR}/headers")
 # ---------------------------------------------------------------------------
 # Phase 0: overlay visibility probe
 # ---------------------------------------------------------------------------
+set(HANDPEEK_TOOLS handpeek-probe handpeek-camprobe)
 add_executable(handpeek-probe src/probe/main.cpp)
-target_link_libraries(handpeek-probe PRIVATE openvr_api)
+# Phase 2: what does SteamVR's camera API give us on the Frame?
+add_executable(handpeek-camprobe src/camprobe/main.cpp)
+
+foreach(t IN LISTS HANDPEEK_TOOLS)
+  target_link_libraries(${t} PRIVATE openvr_api)
+  if(UNIX)
+    # Find libopenvr_api.so in ../lib next to the binary; keep libstdc++ static so
+    # the binary does not depend on the toolchain's C++ runtime version.
+    set_target_properties(${t} PROPERTIES INSTALL_RPATH "$ORIGIN/../lib" BUILD_RPATH "$ORIGIN")
+    target_link_options(${t} PRIVATE -static-libstdc++ -static-libgcc)
+    install(TARGETS ${t} RUNTIME DESTINATION bin)
+  else()
+    install(TARGETS ${t} RUNTIME DESTINATION .)
+  endif()
+endforeach()
 
 if(UNIX)
-  # Find libopenvr_api.so in ../lib next to the binary; keep libstdc++ static so
-  # the binary does not depend on the toolchain's C++ runtime version.
-  set_target_properties(handpeek-probe PROPERTIES INSTALL_RPATH "$ORIGIN/../lib" BUILD_RPATH "$ORIGIN")
-  target_link_options(handpeek-probe PRIVATE -static-libstdc++ -static-libgcc)
-  install(TARGETS handpeek-probe RUNTIME DESTINATION bin)
   install(FILES "${OPENVR_RUNTIME}" DESTINATION lib)
 else()
-  install(TARGETS handpeek-probe RUNTIME DESTINATION .)
   install(FILES "${OPENVR_RUNTIME}" DESTINATION .)
 endif()

@@ -73,7 +73,7 @@ rm -rf "$DEST"; mkdir -p "$DEST"
 tar -xzf "$TMP/$ASSET" -C "$DEST" --strip-components=1
 ln -sfn "$DEST" "$PREFIX/current"
 mkdir -p "$BIN"
-ln -sfn "$PREFIX/current/bin/handpeek-probe" "$BIN/handpeek-probe"
+for exe in "$PREFIX"/current/bin/*; do ln -sfn "$PREFIX/current/bin/$(basename "$exe")" "$BIN/$(basename "$exe")"; done
 
 # keep the 3 most recent versions
 ls -1dt "$PREFIX"/versions/* 2>/dev/null | tail -n +4 | xargs -r rm -rf

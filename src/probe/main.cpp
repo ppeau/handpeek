@@ -34,6 +34,9 @@ struct Options {
     float drop = 0.30f;     // metres below the eyes
     float size = 0.25f;     // overlay width in metres
     int seconds = 0;        // 0 = run until Ctrl+C / SteamVR quits
+    bool quad = false;      // 4 opaque quadrants: green, magenta, blue, black
+    int chromaMode = -1;    // >=0: set steamvr/chromaKeyMode while running
+    int chromaColor = -1;   // >=0: set steamvr/chromaKeyColor while running
 };
 
 Options parseArgs(int argc, char** argv) {
@@ -46,6 +49,9 @@ Options parseArgs(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--drop")) next(o.drop);
         else if (!std::strcmp(argv[i], "--size")) next(o.size);
         else if (!std::strcmp(argv[i], "--seconds") && i + 1 < argc) o.seconds = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--quad")) o.quad = true;
+        else if (!std::strcmp(argv[i], "--chroma-mode") && i + 1 < argc) o.chromaMode = std::atoi(argv[++i]);
+        else if (!std::strcmp(argv[i], "--chroma-color") && i + 1 < argc) o.chromaColor = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h")) {
             std::printf("usage: handpeek-probe [--distance M] [--drop M] [--size M] [--seconds N]\n");
             std::exit(0);
@@ -80,6 +86,49 @@ std::vector<uint8_t> makeCircle(int n) {
         }
     }
     return px;
+}
+
+// Opaque disc split in 4 pure-colour quadrants (chroma key experiment):
+// top-left green, top-right magenta, bottom-left blue, bottom-right black.
+std::vector<uint8_t> makeQuad(int n) {
+    std::vector<uint8_t> px(static_cast<size_t>(n) * n * 4, 0);
+    const float c = (n - 1) * 0.5f;
+    const float r = n * 0.5f - 1.0f;
+    static const uint8_t col[4][3] = {{0, 255, 0}, {255, 0, 255}, {0, 0, 255}, {0, 0, 0}};
+    for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+            if (std::hypot(x - c, y - c) > r) continue;
+            const int q = (y < n / 2 ? 0 : 2) + (x < n / 2 ? 0 : 1);
+            uint8_t* p = &px[(static_cast<size_t>(y) * n + x) * 4];
+            p[0] = col[q][0];
+            p[1] = col[q][1];
+            p[2] = col[q][2];
+            p[3] = 255;
+        }
+    }
+    return px;
+}
+
+struct IntSetting {
+    const char* key;
+    int32_t old = 0;
+    bool changed = false;
+};
+
+void setSteamVrInt(IntSetting& s, int value) {
+    vr::EVRSettingsError e = vr::VRSettingsError_None;
+    s.old = vr::VRSettings()->GetInt32("steamvr", s.key, &e);
+    std::printf("[probe] steamvr/%s was %d (err %d), setting %d\n", s.key, s.old, e, value);
+    vr::VRSettings()->SetInt32("steamvr", s.key, value, &e);
+    s.changed = e == vr::VRSettingsError_None;
+    if (!s.changed) std::printf("[probe] could not set steamvr/%s (err %d)\n", s.key, e);
+}
+
+void restoreSteamVrInt(IntSetting& s) {
+    if (!s.changed) return;
+    vr::EVRSettingsError e = vr::VRSettingsError_None;
+    vr::VRSettings()->SetInt32("steamvr", s.key, s.old, &e);
+    std::printf("[probe] steamvr/%s restored to %d (err %d)\n", s.key, s.old, e);
 }
 
 } // namespace
@@ -120,7 +169,10 @@ int main(int argc, char** argv) {
     }
 
     constexpr int kTex = 256;
-    std::vector<uint8_t> tex = makeCircle(kTex);
+    std::vector<uint8_t> tex = opt.quad ? makeQuad(kTex) : makeCircle(kTex);
+    IntSetting ckMode{"chromaKeyMode"}, ckColor{"chromaKeyColor"};
+    if (opt.chromaColor >= 0) setSteamVrInt(ckColor, opt.chromaColor);
+    if (opt.chromaMode >= 0) setSteamVrInt(ckMode, opt.chromaMode);
     ov->SetOverlayRaw(h, tex.data(), kTex, kTex, 4);
     ov->SetOverlayWidthInMeters(h, opt.size);
     ov->SetOverlaySortOrder(h, 100);
@@ -158,6 +210,8 @@ int main(int argc, char** argv) {
     }
 
     ov->DestroyOverlay(h);
+    restoreSteamVrInt(ckMode);
+    restoreSteamVrInt(ckColor);
     vr::VR_Shutdown();
     std::printf("[probe] stopped\n");
     return 0;
