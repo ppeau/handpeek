@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(handpeek VERSION 0.0.1 LANGUAGES CXX)
+project(handpeek VERSION 0.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -71,6 +71,21 @@ foreach(t IN LISTS HANDPEEK_TOOLS)
 endforeach()
 
 if(UNIX)
+  # Camera capture from XRService (Steam Frame only): LD_PRELOAD shim + test receiver.
+  add_library(handpeek_camtap SHARED src/camtap/camtap_shim.cpp)
+  # libc only: preloaded into every SteamVR process, so no C++ runtime.
+  target_link_libraries(handpeek_camtap PRIVATE dl pthread)
+  target_compile_options(handpeek_camtap PRIVATE -fvisibility=hidden -fno-exceptions -fno-rtti)
+  set_target_properties(handpeek_camtap PROPERTIES LINKER_LANGUAGE C)
+  target_link_options(handpeek_camtap PRIVATE -static-libgcc)
+
+  add_executable(handpeek-camdump src/camdump/main.cpp)
+  target_link_options(handpeek-camdump PRIVATE -static-libstdc++ -static-libgcc)
+
+  install(TARGETS handpeek_camtap LIBRARY DESTINATION lib)
+  install(TARGETS handpeek-camdump RUNTIME DESTINATION bin)
+  install(PROGRAMS scripts/handpeek-camtap DESTINATION bin)
+  install(FILES NOTICE LICENSE DESTINATION share/doc/handpeek)
   install(FILES "${OPENVR_RUNTIME}" DESTINATION lib)
 else()
   install(FILES "${OPENVR_RUNTIME}" DESTINATION .)
