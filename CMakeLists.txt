@@ -84,6 +84,47 @@ if(UNIX)
 
   install(TARGETS handpeek_camtap LIBRARY DESTINATION lib)
   install(TARGETS handpeek-camdump RUNTIME DESTINATION bin)
+endif()
+
+# ---------------------------------------------------------------------------
+# Hand tracking: ncnn (Tencent, BSD-3-Clause) built from its pinned source release, CPU only
+# (no Vulkan: the Frame's GPU belongs to the compositor), no OpenMP (we pick our own thread and core), static.
+# Models: MediaPipe's hand detector + landmark models, full and lite (Apache-2.0), in ncnn form, from UmeFrame.
+# ---------------------------------------------------------------------------
+if(UNIX)  # aarch64 for the Frame; also builds on x86 Linux (WSL) to replay saved camera images
+  include(ExternalProject)
+  set(NCNN_VERSION "20261020" CACHE STRING "ncnn release")
+  set(NCNN_PREFIX "${CMAKE_BINARY_DIR}/_deps/ncnn-${NCNN_VERSION}")
+  ExternalProject_Add(ncnn_ext
+    URL "https://github.com/Tencent/ncnn/releases/download/${NCNN_VERSION}/ncnn-${NCNN_VERSION}-full-source.zip"
+    URL_HASH SHA256=699d9acc67489eee0993a551ca1ebc247bbf0f4e33babe1dec810e6a9a52b988
+    DOWNLOAD_EXTRACT_TIMESTAMP ON
+    PREFIX "${CMAKE_BINARY_DIR}/_deps/ncnn-build"
+    INSTALL_DIR "${NCNN_PREFIX}"
+    CMAKE_ARGS -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR> -DCMAKE_INSTALL_LIBDIR=lib
+               -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE} -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+               -DNCNN_VULKAN=OFF -DNCNN_OPENMP=OFF -DNCNN_SHARED_LIB=OFF -DNCNN_BUILD_TOOLS=OFF
+               -DNCNN_BUILD_EXAMPLES=OFF -DNCNN_BUILD_BENCHMARK=OFF -DNCNN_BUILD_TESTS=OFF -DNCNN_PYTHON=OFF
+    BUILD_BYPRODUCTS "${NCNN_PREFIX}/lib/libncnn.a")
+  file(MAKE_DIRECTORY "${NCNN_PREFIX}/include")
+  add_library(ncnn STATIC IMPORTED)
+  set_target_properties(ncnn PROPERTIES IMPORTED_LOCATION "${NCNN_PREFIX}/lib/libncnn.a")
+  target_include_directories(ncnn INTERFACE "${NCNN_PREFIX}/include")
+  target_link_libraries(ncnn INTERFACE pthread)
+  add_dependencies(ncnn ncnn_ext)
+
+  add_executable(handpeek-detect src/detect/main.cpp src/detect/mp_hands.cpp)
+  target_link_libraries(handpeek-detect PRIVATE ncnn)
+  set_target_properties(handpeek-detect PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+  target_link_options(handpeek-detect PRIVATE -static-libstdc++ -static-libgcc)
+
+  install(TARGETS handpeek-detect RUNTIME DESTINATION bin)
+  file(GLOB HANDPEEK_MODELS models/mediapipe/*.ncnn.param models/mediapipe/*.ncnn.bin)
+  install(FILES ${HANDPEEK_MODELS} DESTINATION share/handpeek/models)
+  install(FILES models/mediapipe/LICENSE DESTINATION share/doc/handpeek RENAME LICENSE.mediapipe)
+endif()
+
+if(UNIX)
   install(PROGRAMS scripts/handpeek-camtap DESTINATION bin)
   install(FILES NOTICE LICENSE DESTINATION share/doc/handpeek)
   install(FILES "${OPENVR_RUNTIME}" DESTINATION lib)

@@ -2,3 +2,6 @@
 *.sh text eol=lf
 scripts/handpeek-camtap text eol=lf
 *.ps1 text eol=crlf
+*.onnx binary
+*.ncnn.param text eol=lf
+*.ncnn.bin binary

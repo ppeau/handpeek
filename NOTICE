@@ -27,3 +27,16 @@ UmeFrame — https://github.com/Minty245/UmeFrame
 OpenVR SDK — https://github.com/ValveSoftware/openvr
   Used as: headers/openvr.h and the prebuilt openvr_api library (downloaded at build time)
   BSD 3-Clause License, Copyright (c) 2015, Valve Corporation
+
+MediaPipe hand models — https://github.com/google-ai-edge/mediapipe
+  Used as: models/mediapipe/*.ncnn.{param,bin}: hand_detector and hand_landmarks_detector (from the Hand Landmarker
+  task), palm_detection_lite and hand_landmark_lite, in ncnn form as published by UmeFrame
+  (https://github.com/Minty245/UmeFrame, MIT), unchanged; sha256s match its README.
+  Apache License 2.0, Copyright The MediaPipe Authors. Full text installed as LICENSE.mediapipe.
+
+Parts of src/detect/mp_hands.{h,cpp} (anchors, decoding, rects from palm and landmarks) — adapted from UmeFrame
+  MIT License, https://github.com/Minty245/UmeFrame.
+
+ncnn — https://github.com/Tencent/ncnn
+  Used as: built from source (release 20261020) and linked statically into handpeek-detect.
+  BSD 3-Clause License, Copyright (C) 2017 THL A29 Limited, a Tencent company.
