@@ -111,7 +111,7 @@ cat > "${HOME}/.local/share/applications/handpeek.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Handpeek
-Comment=Passthrough autour des mains
+Comment=Passthrough holes around the hands
 Exec=/usr/bin/systemd-run --user --unit=handpeek-holes --collect $PREFIX/current/bin/handpeek-holes
 Icon=$PREFIX/current/share/handpeek/handpeek.png
 Terminal=false

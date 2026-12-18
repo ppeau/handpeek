@@ -12,6 +12,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <poll.h>
 #include <unistd.h>
 
 #include <openvr.h>
@@ -457,6 +458,7 @@ int main(int argc, char** argv) {
         const float radius = set.diameter_cm / 200.0f;
         V3 dbg_head[2] = {};
         int64_t dbg_age[2] = {-1, -1};
+        bool shown = false;  // a hole is on screen: keep following the head at full rate
         if (set.enabled && hp.bPoseIsValid) {
             for (int k = 0; k < 2; ++k) {
                 const Hand& hv = hands[k];
@@ -484,6 +486,9 @@ int main(int argc, char** argv) {
                     o[1] = (ty - t) / (b - t) + tune.dy - tune.up / 1000.0f + tune.ey[e];
                     o[2] = (r - l) / ang;
                     o[3] = (b - t) / ang;
+                    // on screen: the circle (radius 1/o[2], 1/o[3] in picture units) touches the picture
+                    if (o[0] > -1.0f / o[2] && o[0] < 1.0f + 1.0f / o[2] && o[1] > -1.0f / o[3] && o[1] < 1.0f + 1.0f / o[3])
+                        shown = true;
                 }
             }
         }
@@ -506,7 +511,13 @@ int main(int argc, char** argv) {
             packets = loops = 0;
             last_log = now;
         }
-        usleep(5000);
+        if (shown) {
+            usleep(5000);
+        } else {
+            // No hole to draw: sleep until the tracker sends hands (or 100 ms, for the panel and SteamVR events).
+            pollfd pf{udp, POLLIN, 0};
+            poll(&pf, udp >= 0 ? 1 : 0, 100);
+        }
     }
     handpeek::HolesPush off;
     handpeek::holes_off(off);

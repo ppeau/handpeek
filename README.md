@@ -32,13 +32,13 @@ SteamOS or SteamVR is modified). **Restart SteamVR once** after the first instal
 1. Start SteamVR on the PC, so the headset shows the PC stream.
 2. In the headset's menu bar: **+ › Launch a program › Handpeek**.
 3. Its panel appears in the bar. Everything you change there applies at once:
-   - **Trous** — holes on / off
-   - **Taille** — hole size at the hand (cm)
-   - **Fondu du bord** — how soft the edge is
-   - **Vers l'intérieur** / **Hauteur** — move both holes toward the nose / up, to sit them on your hands
-   - **Profondeur** — how strongly the holes follow your hands in depth
-   - **Opacité** — how much of the passthrough shows in the hole
-   - **Quitter Handpeek** — stops it; the holes close.
+   - **Holes** — on / off
+   - **Size** — hole size at the hand (cm)
+   - **Edge fade** — how soft the edge is
+   - **Inward** / **Height** — move both holes toward the nose / up, to sit them on your hands
+   - **Depth** — how strongly the holes follow your hands in depth
+   - **Opacity** — how much of the passthrough shows in the hole
+   - **Quit Handpeek** — stops it; the holes close.
 
 Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
 

@@ -30,29 +30,29 @@ public:
             btn{52, 58, 70, 255}, on{40, 170, 90, 255}, off{170, 60, 60, 255};
         c_.fill(0, 0, kW, kH, bg);
         c_.text(36, 28, "HANDPEEK", 6, accent);
-        c_.text(36 + c_.text_width("HANDPEEK", 6) + 24, 46, "TROUS AUTOUR DES MAINS", 3, dim);
+        c_.text(36 + c_.text_width("HANDPEEK", 6) + 24, 46, "HOLES AROUND THE HANDS", 3, dim);
 
         int y = 112;
         const int step = 74;
-        toggle_row(y, "TROUS", s.enabled, "ACTIFS", "COUPES", HoleAction::Toggle, fg, on, off);
+        toggle_row(y, "HOLES", s.enabled, "ON", "OFF", HoleAction::Toggle, fg, on, off);
         y += step;
-        value_row(y, "TAILLE", std::to_string(s.diameter_cm) + " CM", HoleAction::SizeDown, HoleAction::SizeUp, fg, btn);
+        value_row(y, "SIZE", std::to_string(s.diameter_cm) + " CM", HoleAction::SizeDown, HoleAction::SizeUp, fg, btn);
         y += step;
-        value_row(y, "FONDU DU BORD", std::to_string(s.feather_pct) + " %", HoleAction::FeatherDown, HoleAction::FeatherUp,
+        value_row(y, "EDGE FADE", std::to_string(s.feather_pct) + " %", HoleAction::FeatherDown, HoleAction::FeatherUp,
                   fg, btn);
         y += step;
-        value_row(y, "VERS L'INTERIEUR", std::to_string(inward), HoleAction::InDown, HoleAction::InUp, fg, btn);
+        value_row(y, "INWARD", std::to_string(inward), HoleAction::InDown, HoleAction::InUp, fg, btn);
         y += step;
-        value_row(y, "HAUTEUR", std::to_string(up), HoleAction::UpDown, HoleAction::UpUp, fg, btn);
+        value_row(y, "HEIGHT", std::to_string(up), HoleAction::UpDown, HoleAction::UpUp, fg, btn);
         y += step;
-        value_row(y, "PROFONDEUR", std::to_string(depth) + " %", HoleAction::DepthDown, HoleAction::DepthUp, fg, btn);
+        value_row(y, "DEPTH", std::to_string(depth) + " %", HoleAction::DepthDown, HoleAction::DepthUp, fg, btn);
         y += step;
-        value_row(y, "OPACITE", std::to_string(s.opacity_pct) + " %", HoleAction::OpacityDown, HoleAction::OpacityUp, fg, btn);
+        value_row(y, "OPACITY", std::to_string(s.opacity_pct) + " %", HoleAction::OpacityDown, HoleAction::OpacityUp, fg, btn);
         y += 84;
-        button(36, y, 824, 64, "QUITTER HANDPEEK", Rgba{150, 45, 45, 255}, fg, HoleAction::Quit);
+        button(36, y, 824, 64, "QUIT HANDPEEK", Rgba{150, 45, 45, 255}, fg, HoleAction::Quit);
 
-        std::string line = std::string("MAINS: ") + (st.tracker ? std::to_string(st.hands) : std::string("ATTENTE")) +
-                           "   COMPOSITEUR: " + (st.compositor ? "OK" : "ATTENTE (FLUX DU PC)");
+        std::string line = std::string("HANDS: ") + (st.tracker ? std::to_string(st.hands) : std::string("WAITING")) +
+                           "   COMPOSITOR: " + (st.compositor ? "OK" : "WAITING (PC STREAM)");
         c_.text(36, kH - 44, line, 3, dim);
         return c_;
     }
