@@ -100,14 +100,18 @@ the layer leaves them untouched: you get the normal picture, without holes, unti
 - Build, copy and install on the headset in one step from Windows:
   `.\scripts\deploy.ps1 -Target user@frame-host`
 - CI builds on every push; pushing a `v*` tag publishes a release with `SHA256SUMS`, which `install.sh` verifies.
-- `third_party/umeframe` is a vendored copy of UmeFrame with small tracker tuning changes
+- `third_party/umeframe` is a vendored copy of UmeFrame, modified by handpeek: it drops tracks that aren't hands
+  (objects, light patches) and re-checks hands against a busy background on a contrast-equalised picture
   (see `third_party/UMEFRAME_VENDORED.md`); `scripts/build-umeframe-*.sh` and `tools/ume-replay` build and tune it.
 
 ## Credits
 
 - [steam-frame-chroma-key](https://github.com/spyjacob/steam-frame-chroma-key) by spyjacob (MIT): the
   shader-patching method this builds on.
-- [UmeFrame](https://github.com/Minty245/UmeFrame) (MIT): hand tracking on the Frame.
+- [UmeFrame](https://github.com/Minty245/UmeFrame) (MIT): hand tracking on the Frame; handpeek ships a modified
+  copy of its tracker source (changes listed in `third_party/UMEFRAME_VENDORED.md`). UmeFrame's own parts keep
+  their credits and licences: MediaPipe's models (Apache 2.0), Meta's UmeTrack (CC BY-NC 4.0, built on your PC,
+  not included), ONNX Runtime (MIT), ncnn (BSD 3-Clause).
 
 Full notices in [NOTICE](NOTICE).
 

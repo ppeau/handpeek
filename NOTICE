@@ -30,6 +30,9 @@ UmeFrame — https://github.com/Minty245/UmeFrame
   Used as: third_party/umeframe (vendored, see third_party/UMEFRAME_VENDORED.md); its hand packet format and JSON
   reader are compiled into handpeek-holes. Its own third-party parts keep their licences
   (third_party/umeframe/third_party/*).
+  Modified by handpeek: the copy in third_party/umeframe has changes to the tracker (not-a-hand vote against
+  MediaPipe's joints, contrast-equalised presence check, recording and search options), listed in
+  third_party/UMEFRAME_VENDORED.md. These changes are under the same MIT License.
   MIT License
 
   Copyright (c) 2026 UmeFrame contributors
