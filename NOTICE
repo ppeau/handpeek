@@ -1,6 +1,6 @@
 handpeek includes code adapted from the following projects.
 
-steam-frame-chroma-key — https://github.com/spyjacob/steam-frame-chroma-key
+steam-frame-chroma-key â€” https://github.com/spyjacob/steam-frame-chroma-key
   Used in: tools/holes/gen_holes_spv.py (the method: patch the SPIR-V of vrcompositor's PC-stream shader, taken
   from the headset itself, so its alpha lets SteamVR's passthrough show through with
   camera/forceSceneAlphaBlending; see also https://github.com/ValveSoftware/openvr/issues/1926).
@@ -26,7 +26,7 @@ steam-frame-chroma-key — https://github.com/spyjacob/steam-frame-chroma-key
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-UmeFrame — https://github.com/Minty245/UmeFrame
+UmeFrame â€” https://github.com/Minty245/UmeFrame
   Used as: third_party/umeframe (vendored, see third_party/UMEFRAME_VENDORED.md); its hand packet format and JSON
   reader are compiled into handpeek-holes. Its own third-party parts keep their licences
   (third_party/umeframe/third_party/*).
@@ -52,19 +52,68 @@ UmeFrame — https://github.com/Minty245/UmeFrame
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-OpenVR SDK — https://github.com/ValveSoftware/openvr
-  Used as: headers/openvr.h and the prebuilt openvr_api library (downloaded at build time)
-  BSD 3-Clause License, Copyright (c) 2015, Valve Corporation
+OpenVR SDK â€” https://github.com/ValveSoftware/openvr
+  Used as: headers/openvr.h and the prebuilt openvr_api library (downloaded at build time; the library ships in
+  handpeek's release archive, lib/libopenvr_api.so)
+  BSD 3-Clause License
 
-Vulkan headers — https://github.com/KhronosGroup/Vulkan-Headers
+  Copyright (c) 2015, Valve Corporation
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without modification,
+  are permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation and/or
+  other materials provided with the distribution.
+
+  3. Neither the name of the copyright holder nor the names of its contributors
+  may be used to endorse or promote products derived from this software without
+  specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+  ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+  WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+  ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+  (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+  ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+  SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Vulkan headers â€” https://github.com/KhronosGroup/Vulkan-Headers
   Used as: third_party/vulkan/include (unchanged), for the Vulkan layer.
-  Apache License 2.0 / MIT, Copyright The Khronos Group Inc.
+  Licensed "Apache-2.0 OR MIT" (SPDX line in each header); handpeek uses them under the MIT License:
 
-Inter — https://github.com/rsms/inter
+  Copyright 2015-2026 The Khronos Group Inc.
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+Inter â€” https://github.com/rsms/inter
   Used as: assets/fonts/Inter-Regular.ttf, Inter-SemiBold.ttf (unchanged), the panel's font.
   SIL Open Font License 1.1 (assets/fonts/Inter-OFL.txt), Copyright (c) 2016 The Inter Project Authors
 
-stb_truetype — https://github.com/nothings/stb
+stb_truetype â€” https://github.com/nothings/stb
   Used as: third_party/stb/stb_truetype.h (unchanged), to draw the panel's text.
   Public domain / MIT, Sean Barrett
 

@@ -38,7 +38,7 @@ public:
         float base = 92;
         f.bold.draw(c_, m, base, "HANDPEEK", 52, kWhite);
         f.regular.draw(c_, m + f.bold.width("HANDPEEK", 52) + 20, base, "for Steam Frame", 28, kAccent);
-        const std::string by = "by NonameVR";
+        const std::string by = "by ppeau";
         f.regular.draw(c_, kW - m - f.regular.width(by, 28), base, by, 28, kMuted);
 
         // status chips
