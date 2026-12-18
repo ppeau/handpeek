@@ -47,7 +47,12 @@ SteamOS or SteamVR is modified). **Restart SteamVR once** after the first instal
 1. Start SteamVR on the PC, so the headset shows the PC stream.
 2. In the headset's menu bar: **+ › Launch a program › Handpeek**.
 3. Its panel appears in the bar. Everything you change there applies at once:
+
+   <img src="docs/panel.png" alt="The Handpeek panel in the SteamVR dashboard" width="420">
+
+   - **PC link / Camera / hands** — status at a glance (green: fine, yellow: reconnecting, red: needs you)
    - **Holes** — on / off
+   - **Left hand / Both hands / Right hand** — which hands get a hole
    - **Size** — hole size at the hand (cm)
    - **Edge fade** — how soft the edge is
    - **Inward** / **Height** — move both holes toward the nose / up, to sit them on your hands
