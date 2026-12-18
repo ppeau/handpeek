@@ -40,4 +40,18 @@ struct HolesBeat {
 };
 inline std::string holes_beat_path() { return "/run/user/" + std::to_string(getuid()) + "/handpeek-holes-beat"; }
 
+// Capture of what the headset shows, for troubleshooting (handpeek-capture). While the file holes_capture_on_path()
+// exists (its content: frames per second, default 5), the layer copies the picture vrcompositor presents, at half
+// size, into a ring in holes_capture_path(): this header, then `slots` frames of w*h*4 bytes (RGBA).
+constexpr uint32_t kCaptureMagic = 0x56435048;  // "HPCV"
+constexpr uint32_t kCaptureSlots = 4;
+struct CaptureHeader {
+    uint32_t magic;
+    uint32_t w, h, slots;
+    uint64_t seq;                  // frames written so far; frame n is in slot n % slots (release-stored after it)
+    int64_t ns[kCaptureSlots];     // CLOCK_MONOTONIC time each slot's frame was presented
+};
+inline std::string holes_capture_path() { return "/run/user/" + std::to_string(getuid()) + "/handpeek-capture"; }
+inline std::string holes_capture_on_path() { return "/run/user/" + std::to_string(getuid()) + "/handpeek-capture-on"; }
+
 }  // namespace handpeek

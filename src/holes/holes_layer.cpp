@@ -167,6 +167,70 @@ struct DeviceData {
     PFN_vkCmdBindPipeline CmdBindPipeline;
     PFN_vkCmdPushConstants CmdPushConstants;
     PFN_vkCmdSetViewport CmdSetViewport;
+    // capture (troubleshooting): what vrcompositor presents
+    VkPhysicalDevice phys = VK_NULL_HANDLE;
+    PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties = nullptr;
+    PFN_vkCreateSwapchainKHR CreateSwapchainKHR;
+    PFN_vkGetSwapchainImagesKHR GetSwapchainImagesKHR;
+    PFN_vkQueuePresentKHR QueuePresentKHR;
+    PFN_vkGetDeviceQueue GetDeviceQueue;
+    PFN_vkGetDeviceQueue2 GetDeviceQueue2;
+    PFN_vkCreateCommandPool CreateCommandPool;
+    PFN_vkAllocateCommandBuffers AllocateCommandBuffers;
+    PFN_vkBeginCommandBuffer BeginCommandBuffer;
+    PFN_vkEndCommandBuffer EndCommandBuffer;
+    PFN_vkCmdPipelineBarrier CmdPipelineBarrier;
+    PFN_vkCmdBlitImage CmdBlitImage;
+    PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer;
+    PFN_vkQueueSubmit QueueSubmit;
+    PFN_vkCreateFence CreateFence;
+    PFN_vkGetFenceStatus GetFenceStatus;
+    PFN_vkResetFences ResetFences;
+    PFN_vkCreateSemaphore CreateSemaphore;
+    PFN_vkCreateImage CreateImage;
+    PFN_vkCreateBuffer CreateBuffer;
+    PFN_vkGetImageMemoryRequirements GetImageMemoryRequirements;
+    PFN_vkGetBufferMemoryRequirements GetBufferMemoryRequirements;
+    PFN_vkAllocateMemory AllocateMemory;
+    PFN_vkBindImageMemory BindImageMemory;
+    PFN_vkBindBufferMemory BindBufferMemory;
+    PFN_vkMapMemory MapMemory;
+    PFN_vkInvalidateMappedMemoryRanges InvalidateMappedMemoryRanges;
+    struct Swap {
+        VkFormat format;
+        VkExtent2D extent;
+        bool readable;  // created with TRANSFER_SRC (added by us)
+        std::vector<VkImage> images;
+    };
+    std::unordered_map<VkSwapchainKHR, Swap> swaps;
+    std::unordered_map<VkQueue, uint32_t> queue_family;
+    struct CapSlot {
+        VkCommandBuffer cb = VK_NULL_HANDLE;
+        VkFence fence = VK_NULL_HANDLE;
+        VkSemaphore done = VK_NULL_HANDLE;
+        VkBuffer buf = VK_NULL_HANDLE;
+        VkDeviceMemory mem = VK_NULL_HANDLE;
+        void* map = nullptr;
+        bool pending = false;
+        int64_t ns = 0;
+    };
+    struct Capture {
+        bool failed = false;          // set up failed once: never again in this process
+        uint32_t family = UINT32_MAX;
+        VkCommandPool pool = VK_NULL_HANDLE;
+        VkImage small = VK_NULL_HANDLE;  // the half-size copy
+        VkDeviceMemory small_mem = VK_NULL_HANDLE;
+        VkFormat src_format = VK_FORMAT_UNDEFINED;
+        VkExtent2D src{}, dst{};
+        bool small_ready = false;     // layout known (TRANSFER_SRC after the first use)
+        CapSlot slot[2];
+        int next = 0;
+        int64_t last_ns = 0, last_check_ns = 0;
+        int fps = 0;                  // 0: off
+        handpeek::CaptureHeader* ring = nullptr;
+        size_t ring_size = 0;
+        uint64_t frames = 0;
+    } cap;
     std::unordered_map<VkCommandBuffer, float> cb_vp_x;  // last viewport x: the compositor draws the eyes side by side
 
     std::mutex m;
@@ -346,6 +410,7 @@ VKAPI_ATTR void VKAPI_CALL CmdSetViewport(VkCommandBuffer cb, uint32_t first, ui
     DeviceData* d = dev(key(cb));
     if (n && first == 0) {
         std::lock_guard<std::mutex> l(d->m);
+        if (d->cb_vp_x.size() > 1024) d->cb_vp_x.clear();  // command buffers that are not reused would pile up
         d->cb_vp_x[cb] = v[0].x;
     }
     d->CmdSetViewport(cb, first, n, v);
@@ -436,7 +501,37 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice phys, const VkDevic
     GET(CmdBindPipeline);
     GET(CmdPushConstants);
     GET(CmdSetViewport);
+    GET(CreateSwapchainKHR);
+    GET(GetSwapchainImagesKHR);
+    GET(QueuePresentKHR);
+    GET(GetDeviceQueue);
+    GET(GetDeviceQueue2);
+    GET(CreateCommandPool);
+    GET(AllocateCommandBuffers);
+    GET(BeginCommandBuffer);
+    GET(EndCommandBuffer);
+    GET(CmdPipelineBarrier);
+    GET(CmdBlitImage);
+    GET(CmdCopyImageToBuffer);
+    GET(QueueSubmit);
+    GET(CreateFence);
+    GET(GetFenceStatus);
+    GET(ResetFences);
+    GET(CreateSemaphore);
+    GET(CreateImage);
+    GET(CreateBuffer);
+    GET(GetImageMemoryRequirements);
+    GET(GetBufferMemoryRequirements);
+    GET(AllocateMemory);
+    GET(BindImageMemory);
+    GET(BindBufferMemory);
+    GET(MapMemory);
+    GET(InvalidateMappedMemoryRanges);
 #undef GET
+    d->phys = phys;
+    if (id)
+        d->GetPhysicalDeviceMemoryProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+            gipa(id->instance, "vkGetPhysicalDeviceMemoryProperties"));
     std::lock_guard<std::mutex> l(g_map_m);
     g_dev[key(*out)] = d;
     LOG("device %p", (void*)*out);
@@ -451,6 +546,239 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
     delete d;
 }
 
+
+// ---- capture, for troubleshooting (handpeek-capture): while /run/user/<uid>/handpeek-capture-on exists, a few times
+// a second the picture vrcompositor presents is copied at half size into a shared ring. Off: one stat() a second.
+// Everything is set up on first use; any failure turns capture off for good in this process (never the compositor).
+uint32_t mem_type(DeviceData* d, uint32_t bits, VkMemoryPropertyFlags want) {
+    if (!d->GetPhysicalDeviceMemoryProperties) return UINT32_MAX;
+    VkPhysicalDeviceMemoryProperties mp;
+    d->GetPhysicalDeviceMemoryProperties(d->phys, &mp);
+    for (uint32_t i = 0; i < mp.memoryTypeCount; ++i)
+        if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & want) == want) return i;
+    return UINT32_MAX;
+}
+
+bool capture_setup(DeviceData* d, uint32_t family, VkFormat fmt, VkExtent2D src) {
+    auto& c = d->cap;
+    VkDevice dv = d->device;
+    c.family = family, c.src_format = fmt, c.src = src;
+    uint32_t w = src.width / 2, h = src.height / 2;
+    while (w > 1600) w /= 2, h /= 2;
+    c.dst = {w & ~1u, h & ~1u};
+    VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = family;
+    if (d->CreateCommandPool(dv, &pci, nullptr, &c.pool) != VK_SUCCESS) return false;
+    VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ici.imageType = VK_IMAGE_TYPE_2D;
+    // Same encoding as the picture: a blit from an sRGB picture into a UNORM one stores linear values (far too dark).
+    const bool srgb = fmt == VK_FORMAT_B8G8R8A8_SRGB || fmt == VK_FORMAT_R8G8B8A8_SRGB || fmt == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
+    ici.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    ici.extent = {c.dst.width, c.dst.height, 1}, ici.mipLevels = 1, ici.arrayLayers = 1;
+    ici.samples = VK_SAMPLE_COUNT_1_BIT, ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ici.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (d->CreateImage(dv, &ici, nullptr, &c.small) != VK_SUCCESS) return false;
+    VkMemoryRequirements mr;
+    d->GetImageMemoryRequirements(dv, c.small, &mr);
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    mai.allocationSize = mr.size, mai.memoryTypeIndex = mem_type(d, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (mai.memoryTypeIndex == UINT32_MAX || d->AllocateMemory(dv, &mai, nullptr, &c.small_mem) != VK_SUCCESS ||
+        d->BindImageMemory(dv, c.small, c.small_mem, 0) != VK_SUCCESS)
+        return false;
+    const VkDeviceSize bytes = VkDeviceSize(c.dst.width) * c.dst.height * 4;
+    for (auto& s : c.slot) {
+        VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        cai.commandPool = c.pool, cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, cai.commandBufferCount = 1;
+        if (d->AllocateCommandBuffers(dv, &cai, &s.cb) != VK_SUCCESS) return false;
+        *reinterpret_cast<void**>(s.cb) = *reinterpret_cast<void**>(dv);  // loader dispatch, as for any layer-made cb
+        VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        if (d->CreateFence(dv, &fci, nullptr, &s.fence) != VK_SUCCESS ||
+            d->CreateSemaphore(dv, &sci, nullptr, &s.done) != VK_SUCCESS)
+            return false;
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = bytes, bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (d->CreateBuffer(dv, &bci, nullptr, &s.buf) != VK_SUCCESS) return false;
+        d->GetBufferMemoryRequirements(dv, s.buf, &mr);
+        mai.allocationSize = mr.size;
+        mai.memoryTypeIndex = mem_type(d, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+        if (mai.memoryTypeIndex == UINT32_MAX || d->AllocateMemory(dv, &mai, nullptr, &s.mem) != VK_SUCCESS ||
+            d->BindBufferMemory(dv, s.buf, s.mem, 0) != VK_SUCCESS || d->MapMemory(dv, s.mem, 0, VK_WHOLE_SIZE, 0, &s.map) != VK_SUCCESS)
+            return false;
+    }
+    // the shared ring
+    const std::string path = handpeek::holes_capture_path();
+    c.ring_size = sizeof(handpeek::CaptureHeader) + size_t(handpeek::kCaptureSlots) * bytes;
+    int fd = open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return false;
+    void* p = MAP_FAILED;
+    if (ftruncate(fd, static_cast<off_t>(c.ring_size)) == 0)
+        p = mmap(nullptr, c.ring_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (p == MAP_FAILED) return false;
+    c.ring = static_cast<handpeek::CaptureHeader*>(p);
+    c.ring->w = c.dst.width, c.ring->h = c.dst.height, c.ring->slots = handpeek::kCaptureSlots, c.ring->seq = 0;
+    __atomic_store_n(&c.ring->magic, handpeek::kCaptureMagic, __ATOMIC_RELEASE);
+    LOG("capture: %ux%u (format %d) -> %ux%u", src.width, src.height, fmt, c.dst.width, c.dst.height);
+    return true;
+}
+
+// Copies a slot whose copy has finished into the ring.
+void capture_collect(DeviceData* d, DeviceData::CapSlot& s) {
+    if (!s.pending || d->GetFenceStatus(d->device, s.fence) != VK_SUCCESS) return;
+    auto& c = d->cap;
+    VkMappedMemoryRange r{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
+    r.memory = s.mem, r.offset = 0, r.size = VK_WHOLE_SIZE;
+    d->InvalidateMappedMemoryRanges(d->device, 1, &r);
+    const size_t bytes = size_t(c.dst.width) * c.dst.height * 4;
+    const uint64_t n = c.ring->seq;
+    const uint32_t k = static_cast<uint32_t>(n % handpeek::kCaptureSlots);
+    memcpy(reinterpret_cast<uint8_t*>(c.ring + 1) + k * bytes, s.map, bytes);
+    c.ring->ns[k] = s.ns;
+    __atomic_store_n(&c.ring->seq, n + 1, __ATOMIC_RELEASE);
+    s.pending = false;
+    d->ResetFences(d->device, 1, &s.fence);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR* ci,
+                                                  const VkAllocationCallbacks* a, VkSwapchainKHR* out) {
+    DeviceData* d = dev(key(device));
+    // TRANSFER_SRC so the picture can be copied for capture; if the driver refuses it, as asked.
+    VkSwapchainCreateInfoKHR c2 = *ci;
+    c2.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    bool readable = true;
+    VkResult r = d->CreateSwapchainKHR(device, &c2, a, out);
+    if (r != VK_SUCCESS) readable = false, r = d->CreateSwapchainKHR(device, ci, a, out);
+    if (r == VK_SUCCESS) {
+        std::lock_guard<std::mutex> l(d->m);
+        d->swaps[*out] = {ci->imageFormat, ci->imageExtent, readable, {}};
+        LOG("swapchain %ux%u format %d%s", ci->imageExtent.width, ci->imageExtent.height, ci->imageFormat,
+            readable ? "" : " (not readable: no capture)");
+    }
+    return r;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device, VkSwapchainKHR sc, uint32_t* n, VkImage* imgs) {
+    DeviceData* d = dev(key(device));
+    VkResult r = d->GetSwapchainImagesKHR(device, sc, n, imgs);
+    if ((r == VK_SUCCESS || r == VK_INCOMPLETE) && imgs) {
+        std::lock_guard<std::mutex> l(d->m);
+        auto it = d->swaps.find(sc);
+        if (it != d->swaps.end()) it->second.images.assign(imgs, imgs + *n);
+    }
+    return r;
+}
+
+VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device, uint32_t family, uint32_t index, VkQueue* q) {
+    DeviceData* d = dev(key(device));
+    d->GetDeviceQueue(device, family, index, q);
+    std::lock_guard<std::mutex> l(d->m);
+    d->queue_family[*q] = family;
+}
+VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2* qi, VkQueue* q) {
+    DeviceData* d = dev(key(device));
+    d->GetDeviceQueue2(device, qi, q);
+    std::lock_guard<std::mutex> l(d->m);
+    d->queue_family[*q] = qi->queueFamilyIndex;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pi) {
+    DeviceData* d = dev(key(queue));
+    auto& c = d->cap;
+    const int64_t now = mono_ns();
+    if (c.failed || pi->swapchainCount < 1) return d->QueuePresentKHR(queue, pi);
+    if (now - c.last_check_ns > 1000000000LL) {  // is capture on? (one stat a second)
+        c.last_check_ns = now;
+        int fps = 0;
+        if (FILE* f = fopen(handpeek::holes_capture_on_path().c_str(), "r")) {
+            fps = 5;
+            int v = 0;
+            if (fscanf(f, "%d", &v) == 1 && v > 0) fps = v > 30 ? 30 : v;
+            fclose(f);
+        }
+        if (fps != c.fps) LOG("capture %s (%d a second)", fps ? "on" : "off", fps);
+        c.fps = fps;
+    }
+    for (auto& s : c.slot) if (c.pool) capture_collect(d, s);
+    if (!c.fps || now - c.last_ns < 1000000000LL / c.fps) return d->QueuePresentKHR(queue, pi);
+    DeviceData::Swap sw;
+    uint32_t family = UINT32_MAX;
+    {
+        std::lock_guard<std::mutex> l(d->m);
+        auto it = d->swaps.find(pi->pSwapchains[0]);
+        if (it == d->swaps.end()) return d->QueuePresentKHR(queue, pi);
+        sw = it->second;
+        auto qf = d->queue_family.find(queue);
+        if (qf != d->queue_family.end()) family = qf->second;
+    }
+    const uint32_t idx = pi->pImageIndices[0];
+    if (!sw.readable || idx >= sw.images.size() || family == UINT32_MAX) return d->QueuePresentKHR(queue, pi);
+    if (!c.pool && !capture_setup(d, family, sw.format, sw.extent)) {
+        c.failed = true;
+        LOG("capture: set up failed, off");
+        return d->QueuePresentKHR(queue, pi);
+    }
+    if (family != c.family || sw.extent.width != c.src.width || sw.extent.height != c.src.height)
+        return d->QueuePresentKHR(queue, pi);  // another queue or size than the one set up for: skip
+    DeviceData::CapSlot& s = c.slot[c.next];
+    if (s.pending) return d->QueuePresentKHR(queue, pi);  // the copy before is not back yet: skip this one
+    c.next ^= 1, c.last_ns = now;
+
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    d->BeginCommandBuffer(s.cb, &bi);
+    const VkImage img = sw.images[idx];
+    VkImageSubresourceRange rng{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkImageMemoryBarrier b[2] = {{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER}, {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER}};
+    b[0].srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, b[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    b[0].oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, b[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    b[0].srcQueueFamilyIndex = b[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, b[0].image = img, b[0].subresourceRange = rng;
+    b[1].srcAccessMask = 0, b[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, b[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b[1].srcQueueFamilyIndex = b[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, b[1].image = c.small, b[1].subresourceRange = rng;
+    d->CmdPipelineBarrier(s.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                          nullptr, 2, b);
+    VkImageBlit bl{};
+    bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    bl.srcOffsets[1] = {int32_t(c.src.width), int32_t(c.src.height), 1};
+    bl.dstOffsets[1] = {int32_t(c.dst.width), int32_t(c.dst.height), 1};
+    d->CmdBlitImage(s.cb, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.small, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl,
+                    VK_FILTER_LINEAR);
+    b[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT, b[0].dstAccessMask = 0;
+    b[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b[0].newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    b[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, b[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    b[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, b[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    d->CmdPipelineBarrier(s.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                          0, 0, nullptr, 0, nullptr, 2, b);
+    VkBufferImageCopy cp{};
+    cp.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    cp.imageExtent = {c.dst.width, c.dst.height, 1};
+    d->CmdCopyImageToBuffer(s.cb, c.small, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.buf, 1, &cp);
+    VkBufferMemoryBarrier hb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+    hb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, hb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    hb.srcQueueFamilyIndex = hb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, hb.buffer = s.buf, hb.size = VK_WHOLE_SIZE;
+    d->CmdPipelineBarrier(s.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &hb, 0, nullptr);
+    d->EndCommandBuffer(s.cb);
+
+    // After what the present waited for; the present then waits for the copy.
+    std::vector<VkPipelineStageFlags> stages(pi->waitSemaphoreCount, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    si.waitSemaphoreCount = pi->waitSemaphoreCount, si.pWaitSemaphores = pi->pWaitSemaphores;
+    si.pWaitDstStageMask = stages.data();
+    si.commandBufferCount = 1, si.pCommandBuffers = &s.cb;
+    si.signalSemaphoreCount = 1, si.pSignalSemaphores = &s.done;
+    if (d->QueueSubmit(queue, 1, &si, s.fence) != VK_SUCCESS) {
+        c.failed = true;
+        LOG("capture: submit failed, off");
+        return d->QueuePresentKHR(queue, pi);
+    }
+    s.pending = true, s.ns = now;
+    VkPresentInfoKHR p2 = *pi;
+    p2.waitSemaphoreCount = 1, p2.pWaitSemaphores = &s.done;
+    return d->QueuePresentKHR(queue, &p2);
+}
+
 PFN_vkVoidFunction device_hook(const char* n) {
 #define H(x) \
     if (!strcmp(n, "vk" #x)) return reinterpret_cast<PFN_vkVoidFunction>(x)
@@ -462,6 +790,11 @@ PFN_vkVoidFunction device_hook(const char* n) {
     H(DestroyPipeline);
     H(CmdBindPipeline);
     H(CmdSetViewport);
+    H(CreateSwapchainKHR);
+    H(GetSwapchainImagesKHR);
+    H(QueuePresentKHR);
+    H(GetDeviceQueue);
+    H(GetDeviceQueue2);
 #undef H
     return nullptr;
 }

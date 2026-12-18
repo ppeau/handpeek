@@ -14,6 +14,10 @@
 
 namespace handpeek {
 
+constexpr int kHoldAlways = 60000;  // hold_ms value meaning "keep the hole until the hand is seen again"
+// The steps of hold_ms in the panel.
+constexpr int kHoldSteps[] = {0, 500, 1000, 1500, 2000, 3000, 5000, 10000, 30000, kHoldAlways};
+
 struct Settings {
     bool enabled = true;      // passthrough circles on
     int diameter_cm = 24;     // circle size at the hand
@@ -22,7 +26,8 @@ struct Settings {
     int brightness_pct = 100;  // camera picture gain
     bool test_disc = false;   // a disc 45 cm ahead and 25 cm down, without hands, to check the picture lines up
     int resolution = 384;     // texels across a circle's picture
-    int hold_ms = 1500;       // a lost hand's circle stays this long, then fades out
+    int hold_ms = 1500;       // a lost hand's circle stays this long where it was last seen; kHoldAlways: until it
+                              // is seen again
     int show_after_ms = 200;  // a hand must be seen this long without a break before its hole opens (false finds
                               // are short); hold_ms only applies to hands that got there
     int fade_ms = 300;        // fade in / out time
@@ -36,7 +41,7 @@ struct Settings {
         opacity_pct = std::clamp(opacity_pct, 10, 100);
         brightness_pct = std::clamp(brightness_pct, 40, 250);
         resolution = std::clamp(resolution, 64, 512);
-        hold_ms = std::clamp(hold_ms, 0, 5000);
+        hold_ms = std::clamp(hold_ms, 0, kHoldAlways);
         show_after_ms = std::clamp(show_after_ms, 0, 2000);
         fade_ms = std::clamp(fade_ms, 0, 2000);
         hands_mode = std::clamp(hands_mode, 0, 2);

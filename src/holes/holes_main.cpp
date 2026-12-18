@@ -225,18 +225,36 @@ struct Hand {
     int64_t run_ns = 0;      // start of the current run of packets with this hand (no break over kRunGapNs)
     bool confirmed = false;  // its hole is shown (and held for hold_ms when lost): see "False hands" below
     float dist = 0;               // last distance from the head
+    V3 hole{};                    // where its hole is: the last place this hand was seen while confirmed
+    int64_t hole_ns = 0;          // ... and when; held from there for hold_ms
+    bool hole_on = false;
     handpeek::RunStats stats;     // for the log: to tell false finds from real hands
 };
 handpeek::SpotMemory g_spots;
 constexpr int64_t kRunGapNs = 120000000;
 constexpr float kShowPresence = 0.7f;  // smoothed hand check needed to show a hand
-constexpr float kHidePresence = 0.4f;  // ... and below which a shown hand is hidden again
+constexpr float kRefindM = 0.2f;       // a held hand found again this close to its hole keeps it
+constexpr int64_t kKeepRunNs = 500000000;  // a break shorter than this, at the same place, keeps the run going
+// A confirmed hand is remembered where it was last seen for this long after the tracker loses it (well past the
+// time its hole stays drawn, hold_ms): found again within kRefindM of there, it is the same hand and gets its hole
+// at once. This is what keeps a resting hand's hole in poor light, where the tracker drops the hand and finds it
+// again with a low check score every few seconds. A false find has no such past: it was never confirmed.
+constexpr int64_t kKnownNs = 60000000000LL;
+// When the tracker is sure it is a hand (smoothed check >= 0.9), the fingertip jitter is not checked: real hands
+// in poor light or seen from above jitter 6-21 mm, and the false finds that jitter (15-31 mm) die before any check.
+// A lost hand's hole is still held (lost for age_ns).
+bool in_hold(const handpeek::Settings& s, int64_t age_ns) {
+    return s.hold_ms >= handpeek::kHoldAlways || age_ns <= static_cast<int64_t>(s.hold_ms) * 1000000LL;
+}
 constexpr float kMaxJitterM = 0.005f;  // recent fingertip jitter (wrist frame) above this: not a steady hand  // a hand missing longer than this starts a new run
 
-// One line per run of a hand that ended, with what could tell false finds from real hands.
+// One line per run of a hand that ended, with what could tell false finds from real hands (with --verbose only:
+// it is diagnostics, and journald would get a line every time a hand leaves the view).
+bool g_verbose = false;
 void end_run(Hand& hv) {
     if (!hv.have || !hv.run_ns) return;
-    log("%s", hv.stats.finish(hv.confirmed, g_spots).c_str());
+    const std::string line = hv.stats.finish(hv.confirmed, g_spots);  // also records the spot, so always run it
+    if (g_verbose) log("%s", line.c_str());
 }
 
 }  // namespace
@@ -320,9 +338,11 @@ vr::VRNotificationId notify(vr::VROverlayHandle_t owner, const char* text) {
 int main(int argc, char** argv) {
     bool verbose = false;
     float predict_s = 0.0f;
+    const char* record_path = nullptr;  // --record FILE: every tracker packet with the head pose, to replay offline
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--verbose")) verbose = true;
+        if (!strcmp(argv[i], "--verbose")) verbose = g_verbose = true;
         else if (!strcmp(argv[i], "--predict") && i + 1 < argc) predict_s = static_cast<float>(atof(argv[++i]));
+        else if (!strcmp(argv[i], "--record") && i + 1 < argc) record_path = argv[++i];
         else if (!strcmp(argv[i], "--register")) return register_app() ? 0 : 1;
         else if (!strcmp(argv[i], "--make-shaders")) {  // the installer runs this, so they are ready before the
             bool made = false;                           // compositor next starts (it loads them when it starts)
@@ -398,7 +418,7 @@ int main(int argc, char** argv) {
     }
     handpeek::HolesPanel panel;
     handpeek::HoleStatus status;
-    bool panel_dirty = true;
+    bool panel_dirty = true, panel_drawn = false;
     int64_t last_status = 0;
     const int64_t started_ns = mono_ns();
     int64_t stream_seen_ns = 0, stream_warned_ns = 0, worn_since_ns = 0;
@@ -416,6 +436,10 @@ int main(int argc, char** argv) {
 
     Hand hands[2];
     std::vector<uint8_t> pkt(4096);
+    // Record: per packet "HPRC", int64 receive time (ns, monotonic), uint8 head pose valid, 3 pad, 12 floats of the
+    // head pose (device to standing), uint32 length, then the packet's bytes.
+    FILE* rec = record_path ? std::fopen(record_path, "wb") : nullptr;
+    if (record_path) log(rec ? "recording tracker packets to %s" : "cannot record to %s", record_path);
     int64_t last_log = mono_ns(), packets = 0, loops = 0, packets_seen_ns = 0;
     while (!g_stop) {
         const int64_t now = mono_ns();
@@ -455,6 +479,15 @@ int main(int argc, char** argv) {
                 case A::OpacityUp: set.opacity_pct += 10; break;
                 case A::ShowDown: set.show_after_ms -= 50; break;
                 case A::ShowUp: set.show_after_ms += 50; break;
+                case A::HoldDown:
+                case A::HoldUp: {
+                    const int n = sizeof(handpeek::kHoldSteps) / sizeof(int);
+                    int i = 0;
+                    while (i < n - 1 && handpeek::kHoldSteps[i] < set.hold_ms) ++i;  // first step >= current
+                    i = a == A::HoldUp ? std::min(i + 1, n - 1) : std::max(i - 1, 0);
+                    set.hold_ms = handpeek::kHoldSteps[i];
+                    break;
+                }
                 case A::InDown: tune.inward -= 5, tune_changed = true; break;
                 case A::InUp: tune.inward += 5, tune_changed = true; break;
                 case A::UpDown: tune.up -= 5, tune_changed = true; break;
@@ -514,7 +547,9 @@ int main(int argc, char** argv) {
                 panel_dirty = true;
             status = st;
         }
-        if (panel_dirty && panel_ov != vr::k_ulOverlayHandleInvalid) {
+        // Redraw the panel only while the dashboard is open (or once at start): a repaint and upload costs tens of ms.
+        if (panel_dirty && panel_ov != vr::k_ulOverlayHandleInvalid && (!panel_drawn || ov->IsDashboardVisible())) {
+            panel_drawn = true;
             const handpeek::Canvas& c = panel.draw(set, tune.inward, tune.up, tune.depth, status);
             vk.upload(panel_tex, c.data(), handpeek::HolesPanel::kW, handpeek::HolesPanel::kH, ov, panel_ov);
             panel_dirty = false;
@@ -526,6 +561,16 @@ int main(int argc, char** argv) {
         for (;;) {
             ssize_t n = udp >= 0 ? recv(udp, pkt.data(), pkt.size(), 0) : -1;
             if (n <= 0) break;
+            if (rec) {
+                const uint8_t valid[4] = {static_cast<uint8_t>(hp.bPoseIsValid ? 1 : 0), 0, 0, 0};
+                const uint32_t len = static_cast<uint32_t>(n);
+                std::fwrite("HPRC", 1, 4, rec);
+                std::fwrite(&now, sizeof now, 1, rec);
+                std::fwrite(valid, 1, 4, rec);
+                std::fwrite(&hp.mDeviceToAbsoluteTracking, sizeof(float), 12, rec);
+                std::fwrite(&len, sizeof len, 1, rec);
+                std::fwrite(pkt.data(), 1, len, rec);
+            }
             fht::wire::Packet p;
             if (!fht::read_packet(pkt.data(), static_cast<int>(n), p) || (p.flags & fht::wire::kAhead)) continue;
             ++packets;
@@ -538,12 +583,24 @@ int main(int argc, char** argv) {
                 const auto& palm = h.joints[0].pose;
                 V3 v{palm.px, palm.py, palm.pz};
                 Hand& hv = hands[h.side == 1 ? 1 : 0];
-                if (!hv.have || now - hv.seen_ns > kRunGapNs) {
+                const V3 world = room ? v : apply(hp.mDeviceToAbsoluteTracking, v);
+                const V3 d{world.x - hv.world.x, world.y - hv.world.y, world.z - hv.world.z};
+                const bool near = hv.have && d.x * d.x + d.y * d.y + d.z * d.z < kRefindM * kRefindM;
+                const int64_t gap = now - hv.seen_ns;
+                // In poor light the tracker drops a real hand for a few frames many times a second: a short break
+                // where the hand was does not start a new run (which would check the hand all over again).
+                if (!hv.have || (gap > kRunGapNs && !(near && gap < kKeepRunNs))) {
+                    // A confirmed hand found again where its hole is still held (lost for a moment at the edge of the
+                    // cameras' view, on an armrest...) keeps its hole: it does not have to pass the check again.
+                    const V3 dh{world.x - hv.hole.x, world.y - hv.hole.y, world.z - hv.hole.z};
+                    const bool same = hv.hole_on && now - hv.hole_ns <= kKnownNs &&
+                                      dh.x * dh.x + dh.y * dh.y + dh.z * dh.z < kRefindM * kRefindM;
                     end_run(hv);
-                    hv.run_ns = now, hv.confirmed = false;
+                    hv.run_ns = now, hv.confirmed = same;
                     hv.stats.start(h.side == 1 ? 1 : 0, now, g_spots);
+                    if (same) hv.stats.mark_shown(now, 'k');
                 }
-                hv.world = room ? v : apply(hp.mDeviceToAbsoluteTracking, v);
+                hv.world = world;
                 if (hp.bPoseIsValid) hv.stats.add(h, room, hp.mDeviceToAbsoluteTracking, now);
                 hv.have = true;
                 hv.seen_ns = now;
@@ -555,14 +612,25 @@ int main(int argc, char** argv) {
                 // own "is this a hand?" check scores them low, while real hands in any pose (open, fist, gripping,
                 // still) score high (recorded 2026-12-18: real median 0.94-0.97, false 0.13-0.55). Finds that die
                 // before any check have fingertips jumping 15-30 mm a frame (real hands: ~1 mm).
-                // Shown once checked high with steady fingers; hidden again when the check falls well below.
+                // Shown once checked high with steady fingers. Once shown, a hand stays shown while the tracker
+                // follows it, even when its check falls: real hands score low at the edge of the cameras' view
+                // (resting on an armrest), and false finds rarely get this far.
                 const float pres = hv.stats.presence(), jit = hv.stats.jitter();
                 const bool old_enough = now - hv.run_ns >= static_cast<int64_t>(set.show_after_ms) * 1000000LL;
-                if (!hv.confirmed && old_enough && hv.stats.verified() && pres >= kShowPresence && jit >= 0 &&
-                    jit < kMaxJitterM)
-                    hv.confirmed = true, hv.stats.mark_shown(now);
-                else if (hv.confirmed && pres >= 0 && pres < kHidePresence)
-                    hv.confirmed = false;  // hidden at once: no hold for a hand the tracker itself doubts
+                // The check's score depends on the room (in a darker one real hands score 0.2-0.6, like a tissue in
+                // a bright one), so it is one proof among three, each enough alone:
+                // 1. the check has really run and is high (as before; a find that only sits at its starting 1.0
+                //    was never checked and no longer counts);
+                // 2. known hand: found again where this side's confirmed hand was last seen (above, kKnownNs);
+                // 3. it stays put in the room (RunStats::stays_put): resting hands the check scores low.
+                if (!hv.confirmed) {
+                    const bool check = old_enough && hv.stats.checked() && pres >= kShowPresence && jit >= 0 &&
+                                       (pres >= 0.9f || jit < kMaxJitterM);
+                    if (check || hv.stats.stays_put(now)) hv.confirmed = true, hv.stats.mark_shown(now, check ? 'c' : 's');
+                }
+                // A confirmed hand moves its hole. A new, unconfirmed find (the same hand scored low at the edge of
+                // the view, or something else) leaves a held hole where it is until it is confirmed itself.
+                if (hv.confirmed) hv.hole = world, hv.hole_ns = now, hv.hole_on = true;
             }
         }
 
@@ -578,10 +646,9 @@ int main(int argc, char** argv) {
             for (int k = 0; k < 2; ++k) {
                 const Hand& hv = hands[k];
                 if (set.hands_mode != 0 && set.hands_mode != k + 1) continue;  // [0] left, [1] right: not chosen
-                if (!hv.have || !hv.confirmed) continue;  // not seen long enough yet: maybe a false find
-                if (now - hv.seen_ns > static_cast<int64_t>(set.hold_ms) * 1000000LL) continue;
-                V3 in_head = inv_apply(hp.mDeviceToAbsoluteTracking, hv.world);
-                dbg_head[k] = in_head, dbg_age[k] = (now - hv.seen_ns) / 1000000;
+                if (!hv.hole_on || !in_hold(set, now - hv.hole_ns)) continue;  // no confirmed hand, or held too long
+                V3 in_head = inv_apply(hp.mDeviceToAbsoluteTracking, hv.hole);
+                dbg_head[k] = in_head, dbg_age[k] = (now - hv.hole_ns) / 1000000;
                 for (int e = 0; e < 2; ++e) {
                     // depth: the eyes are spread by this factor, so the holes' edges move more in depth with the hand
                     vr::HmdMatrix34_t eh = eye_to_head[e];
@@ -630,12 +697,15 @@ int main(int argc, char** argv) {
         }
         if (shown) {
             usleep(5000);
+        } else if (!set.enabled) {
+            usleep(100000);  // holes off: only the panel, SteamVR events and the hand count; packets wait in the socket
         } else {
             // No hole to draw: sleep until the tracker sends hands (or 100 ms, for the panel and SteamVR events).
             pollfd pf{udp, POLLIN, 0};
             poll(&pf, udp >= 0 ? 1 : 0, 100);
         }
     }
+    if (rec) std::fclose(rec);
     handpeek::HolesPush off;
     handpeek::holes_off(off);
     __atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELEASE);

@@ -81,6 +81,12 @@ set_target_properties(handpeek-holes PROPERTIES INSTALL_RPATH "$ORIGIN/../lib" B
 target_link_options(handpeek-holes PRIVATE -static-libstdc++ -static-libgcc)
 install(TARGETS handpeek-holes RUNTIME DESTINATION bin)
 
+# handpeek-capture: records what the headset shows (from the layer's capture), for troubleshooting.
+add_executable(handpeek-capture tools/holes/capture_rec.cpp)
+target_include_directories(handpeek-capture PRIVATE src)
+target_link_options(handpeek-capture PRIVATE -static-libstdc++ -static-libgcc)
+install(TARGETS handpeek-capture RUNTIME DESTINATION bin)
+
 install(PROGRAMS tools/holes/gen_holes_spv.py DESTINATION share/handpeek)
 install(FILES assets/handpeek.png DESTINATION share/handpeek)
 install(FILES assets/fonts/Inter-Regular.ttf assets/fonts/Inter-SemiBold.ttf assets/fonts/Inter-OFL.txt

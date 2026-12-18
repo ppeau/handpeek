@@ -11,7 +11,7 @@
 namespace handpeek {
 
 enum class HoleAction { None, Toggle, SizeDown, SizeUp, FeatherDown, FeatherUp, InDown, InUp, UpDown, UpUp, DepthDown,
-                        DepthUp, OpacityDown, OpacityUp, ShowDown, ShowUp, HandsLeft, HandsBoth, HandsRight, Quit };
+                        DepthUp, OpacityDown, OpacityUp, ShowDown, ShowUp, HoldDown, HoldUp, HandsLeft, HandsBoth, HandsRight, Quit };
 
 struct HoleStatus {
     int hands = 0;         // hands seen right now
@@ -74,8 +74,18 @@ public:
              HoleAction::DepthUp);
         tile(col(1), ty + 2 * (th + gap), tw, th, "OPACITY", std::to_string(s.opacity_pct), "%", HoleAction::OpacityDown,
              HoleAction::OpacityUp);
-        tile(m, ty + 3 * (th + gap), kW - 2 * m, th, "SHOW AFTER", std::to_string(s.show_after_ms), "ms",
+        tile(col(0), ty + 3 * (th + gap), tw, th, "SHOW AFTER", std::to_string(s.show_after_ms), "ms",
              HoleAction::ShowDown, HoleAction::ShowUp);
+        {
+            std::string hv, hu = "s";
+            if (s.hold_ms >= kHoldAlways) hv = "Always", hu = "";
+            else {
+                char b[16];
+                std::snprintf(b, sizeof b, s.hold_ms % 1000 ? "%.1f" : "%.0f", s.hold_ms / 1000.0);
+                hv = b;
+            }
+            tile(col(1), ty + 3 * (th + gap), tw, th, "HOLD WHEN LOST", hv, hu, HoleAction::HoldDown, HoleAction::HoldUp);
+        }
 
         // quit
         const float qy = ty + 4 * (th + gap) + 8, qh = 100;
@@ -173,9 +183,13 @@ private:
         const float rowy = y + 100;
         round_button(x + 26 + 36, rowy, false, down);
         round_button(x + w - 26 - 36, rowy, true, up);
-        const float vw = f.bold.width(value, 56), uw = unit.empty() ? 0 : 8 + f.regular.width(unit, 28);
-        const float vx = x + (w - vw - uw) / 2, vb = rowy + f.bold.cap_height(56) / 2;
-        f.bold.draw(c_, vx, vb, value, 56, kWhite);
+        // the value between the buttons, smaller when it is a word that would not fit ("Always")
+        const float room = w - 2 * (26 + 72 + 26), uw = unit.empty() ? 0 : 8 + f.regular.width(unit, 28);
+        float vs = 56;
+        while (vs > 30 && f.bold.width(value, vs) + uw > room) vs -= 2;
+        const float vw = f.bold.width(value, vs);
+        const float vx = x + (w - vw - uw) / 2, vb = rowy + f.bold.cap_height(vs) / 2;
+        f.bold.draw(c_, vx, vb, value, vs, kWhite);
         if (!unit.empty()) f.regular.draw(c_, vx + vw + 8, vb, unit, 28, kMuted);
     }
 
