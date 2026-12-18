@@ -1,4 +1,4 @@
-# handpeek
+# handpeek for Steam Frame
 
 See your real hands — and the keyboard, mouse or HOTAS under them — while you play a PC VR game streamed to the
 **Steam Frame**. handpeek cuts a soft round hole around each hand in the game picture, and the headset's own
@@ -8,6 +8,11 @@ Made for sim rigs (Star Citizen, flight and racing sims): hands at 10–70 cm, s
 them, and the rest of the view stays the game.
 
 > Unofficial. Not affiliated with or endorsed by Valve.
+
+> [!WARNING]
+> **Steam Frame only.** handpeek works inside the Steam Frame's own SteamVR compositor (SteamOS on the headset),
+> uses the Frame's camera passthrough, and reads hands from a tracker made for the Frame's cameras. It does not
+> work on any other headset (Quest, Index, Vive, Pimax...).
 
 > [!IMPORTANT]
 > **handpeek needs the Steam Frame connected to SteamVR on your PC, streaming to the headset.** The holes are cut
@@ -19,8 +24,8 @@ them, and the rest of the view stays the game.
 
 ## Requirements
 
-- A Steam Frame (SteamOS), with SteamVR **streaming from a PC**. The holes only appear in the PC stream; games
-  running on the headset itself are not covered.
+- A **Steam Frame** (SteamOS; no other headset is supported), with SteamVR **streaming from a PC**. The holes
+  only appear in the PC stream; games running on the headset itself are not covered.
 - The headset's camera turned on in SteamVR's settings (SteamVR lists it as "Arcturus Camera"): the holes show its
   passthrough picture. handpeek's panel warns when it is off.
 - [UmeFrame](https://github.com/Minty245/UmeFrame)'s hand tracker (`fht-trackerd`) installed and running on the

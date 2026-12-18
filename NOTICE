@@ -60,5 +60,13 @@ Vulkan headers — https://github.com/KhronosGroup/Vulkan-Headers
   Used as: third_party/vulkan/include (unchanged), for the Vulkan layer.
   Apache License 2.0 / MIT, Copyright The Khronos Group Inc.
 
+Inter — https://github.com/rsms/inter
+  Used as: assets/fonts/Inter-Regular.ttf, Inter-SemiBold.ttf (unchanged), the panel's font.
+  SIL Open Font License 1.1 (assets/fonts/Inter-OFL.txt), Copyright (c) 2016 The Inter Project Authors
+
+stb_truetype — https://github.com/nothings/stb
+  Used as: third_party/stb/stb_truetype.h (unchanged), to draw the panel's text.
+  Public domain / MIT, Sean Barrett
+
 handpeek does not include or redistribute any file of SteamVR or SteamOS. The shader variants are generated on
 each headset, from that headset's own files, when handpeek-holes starts.

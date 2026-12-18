@@ -73,8 +73,8 @@ target_link_libraries(handpeek_holes_layer PRIVATE pthread)
 target_link_options(handpeek_holes_layer PRIVATE -static-libstdc++ -static-libgcc)
 install(TARGETS handpeek_holes_layer LIBRARY DESTINATION lib)
 
-add_executable(handpeek-holes src/holes/holes_main.cpp)
-target_include_directories(handpeek-holes PRIVATE src third_party/vulkan/include)
+add_executable(handpeek-holes src/holes/holes_main.cpp src/holes/ui_paint.cpp)
+target_include_directories(handpeek-holes PRIVATE src third_party/vulkan/include third_party/stb)
 target_link_libraries(handpeek-holes PRIVATE ume_core openvr_api ${CMAKE_DL_LIBS})
 # libopenvr_api.so is found in ../lib; libstdc++ is static so the binary does not depend on the toolchain's.
 set_target_properties(handpeek-holes PROPERTIES INSTALL_RPATH "$ORIGIN/../lib" BUILD_RPATH "$ORIGIN")
@@ -83,5 +83,7 @@ install(TARGETS handpeek-holes RUNTIME DESTINATION bin)
 
 install(PROGRAMS tools/holes/gen_holes_spv.py DESTINATION share/handpeek)
 install(FILES assets/handpeek.png DESTINATION share/handpeek)
+install(FILES assets/fonts/Inter-Regular.ttf assets/fonts/Inter-SemiBold.ttf assets/fonts/Inter-OFL.txt
+        DESTINATION share/handpeek/fonts)
 install(FILES NOTICE LICENSE DESTINATION share/doc/handpeek)
 install(FILES "${OPENVR_RUNTIME}" DESTINATION lib)

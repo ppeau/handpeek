@@ -444,6 +444,9 @@ int main(int argc, char** argv) {
             bool tune_changed = false;
             switch (a) {
                 case A::Toggle: set.enabled = !set.enabled; break;
+                case A::HandsLeft: set.hands_mode = 1; break;
+                case A::HandsBoth: set.hands_mode = 0; break;
+                case A::HandsRight: set.hands_mode = 2; break;
                 case A::SizeDown: set.diameter_cm -= 1; break;
                 case A::SizeUp: set.diameter_cm += 1; break;
                 case A::FeatherDown: set.feather_pct -= 5; break;
@@ -574,6 +577,7 @@ int main(int argc, char** argv) {
         if (set.enabled && hp.bPoseIsValid) {
             for (int k = 0; k < 2; ++k) {
                 const Hand& hv = hands[k];
+                if (set.hands_mode != 0 && set.hands_mode != k + 1) continue;  // [0] left, [1] right: not chosen
                 if (!hv.have || !hv.confirmed) continue;  // not seen long enough yet: maybe a false find
                 if (now - hv.seen_ns > static_cast<int64_t>(set.hold_ms) * 1000000LL) continue;
                 V3 in_head = inv_apply(hp.mDeviceToAbsoluteTracking, hv.world);

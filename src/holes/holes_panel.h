@@ -1,15 +1,17 @@
 // The handpeek panel in the SteamVR dashboard (holes mode): drawn in software, clicked with the laser pointer.
-// Every click applies at once (no restart).
+// Every click applies at once (no restart). Look: SteamOS-like dark panel, status chips, a holes switch card and
+// tiles with round - / + buttons; smooth shapes and the Inter font (ui_paint.h).
 #pragma once
 #include <string>
 #include <vector>
 
+#include "holes/ui_paint.h"
 #include "overlay/panel.h"
 
 namespace handpeek {
 
 enum class HoleAction { None, Toggle, SizeDown, SizeUp, FeatherDown, FeatherUp, InDown, InUp, UpDown, UpUp, DepthDown,
-                        DepthUp, OpacityDown, OpacityUp, ShowDown, ShowUp, Quit };
+                        DepthUp, OpacityDown, OpacityUp, ShowDown, ShowUp, HandsLeft, HandsBoth, HandsRight, Quit };
 
 struct HoleStatus {
     int hands = 0;         // hands seen right now
@@ -21,50 +23,76 @@ struct HoleStatus {
 
 class HolesPanel {
 public:
-    static constexpr int kW = 900, kH = 860;
+    static constexpr int kW = 900, kH = 1290;
 
     // inward: how far each eye's hole is moved toward the nose (thousandths of the picture);
     // up: how far the holes are moved up (thousandths of the picture).
     // depth: % of the real eye spacing used to place each eye's hole.
     const Canvas& draw(const Settings& s, int inward, int up, int depth, const HoleStatus& st) {
         hits_.clear();
-        const Rgba bg{24, 27, 33, 255}, fg{235, 238, 242, 255}, dim{150, 158, 170, 255}, accent{64, 170, 255, 255},
-            btn{52, 58, 70, 255}, on{40, 170, 90, 255}, off{170, 60, 60, 255};
-        c_.fill(0, 0, kW, kH, bg);
-        c_.text(36, 28, "HANDPEEK", 6, accent);
-        c_.text(kW - 40 - c_.text_width("BY NONAMEVR", 2), 56, "BY NONAMEVR", 2, dim);
+        const UiFonts& f = UiFonts::get();
+        c_.fill(0, 0, kW, kH, kBg);
 
-        int y = 112;
-        const int step = 68;
-        toggle_row(y, "HOLES", s.enabled, "ON", "OFF", HoleAction::Toggle, fg, on, off);
-        y += step;
-        value_row(y, "SIZE", std::to_string(s.diameter_cm) + " CM", HoleAction::SizeDown, HoleAction::SizeUp, fg, btn);
-        y += step;
-        value_row(y, "EDGE FADE", std::to_string(s.feather_pct) + " %", HoleAction::FeatherDown, HoleAction::FeatherUp,
-                  fg, btn);
-        y += step;
-        value_row(y, "INWARD", std::to_string(inward), HoleAction::InDown, HoleAction::InUp, fg, btn);
-        y += step;
-        value_row(y, "HEIGHT", std::to_string(up), HoleAction::UpDown, HoleAction::UpUp, fg, btn);
-        y += step;
-        value_row(y, "DEPTH", std::to_string(depth) + " %", HoleAction::DepthDown, HoleAction::DepthUp, fg, btn);
-        y += step;
-        value_row(y, "OPACITY", std::to_string(s.opacity_pct) + " %", HoleAction::OpacityDown, HoleAction::OpacityUp, fg, btn);
-        y += step;
-        value_row(y, "SHOW AFTER", std::to_string(s.show_after_ms) + " MS", HoleAction::ShowDown, HoleAction::ShowUp, fg,
-                  btn);
-        y += 80;
-        button(36, y, 824, 64, "QUIT HANDPEEK", Rgba{150, 45, 45, 255}, fg, HoleAction::Quit);
+        // header
+        const float m = 40;
+        float base = 92;
+        f.bold.draw(c_, m, base, "HANDPEEK", 52, kWhite);
+        f.regular.draw(c_, m + f.bold.width("HANDPEEK", 52) + 20, base, "for Steam Frame", 28, kAccent);
+        const std::string by = "by NonameVR";
+        f.regular.draw(c_, kW - m - f.regular.width(by, 28), base, by, 28, kMuted);
 
-        std::string line = std::string("HANDS: ") + (st.tracker ? std::to_string(st.hands) : std::string("WAITING")) +
-                           "   PC LINK: " + (st.link == 0 ? "OK" : st.link == 1 ? "WAITING" : "NOT CONNECTED");
-        c_.text(36, kH - 44, line, 3, dim);
-        int wy = kH - 80;  // warnings, upward from the status line
-        if (st.link == 2) {
-            c_.text(36, wy, "NOT CONNECTED TO STEAMVR ON THE PC", 3, off);
-            wy -= 30;
-        }
-        if (!st.camera) c_.text(36, wy, "CAMERA OFF: TURN IT ON IN STEAMVR SETTINGS", 3, off);
+        // status chips
+        float x = m;
+        const float cy = 120;
+        const Rgba red{255, 107, 107, 255}, amber{229, 179, 59, 255}, green{89, 191, 64, 255};
+        x = chip(x, cy, "PC link", st.link == 0 ? green : st.link == 1 ? amber : red, st.link == 2 ? red : kText);
+        x = chip(x, cy, st.camera ? "Camera" : "Camera off", st.camera ? green : red, st.camera ? kText : red);
+        const std::string hands = !st.tracker      ? "Hand tracker off"
+                                  : st.hands == 0 ? "No hands"
+                                  : st.hands == 1 ? "1 hand"
+                                                  : std::to_string(st.hands) + " hands";
+        hand_chip(x, cy, hands, !st.tracker ? red : st.hands ? kText : kMuted);
+
+        // holes switch card, with which hands get a hole
+        const float cardy = 200, toph = 120, cardh = 214;
+        paint::rrect(c_, m, cardy, kW - 2 * m, cardh, 20, kCard);
+        hand_icon(m + 62, cardy + toph / 2, 1.0f, kAccent);
+        f.bold.draw(c_, m + 120, cardy + toph / 2 + f.bold.cap_height(38) / 2, s.enabled ? "Holes on" : "Holes off",
+                    38, kWhite);
+        toggle(kW - m - 28 - 104, cardy + (toph - 58) / 2, s.enabled);
+        hits_.push_back({static_cast<int>(m), static_cast<int>(cardy), static_cast<int>(kW - 2 * m),
+                         static_cast<int>(toph), HoleAction::Toggle});
+        segmented(m + 24, cardy + toph, kW - 2 * m - 48, 70, s.hands_mode);
+
+        // tiles
+        const float ty = 430, th = 150, gap = 16, tw = (kW - 2 * m - gap) / 2;
+        auto col = [&](int i) { return m + i * (tw + gap); };
+        tile(col(0), ty, tw, th, "SIZE", std::to_string(s.diameter_cm), "cm", HoleAction::SizeDown, HoleAction::SizeUp);
+        tile(col(1), ty, tw, th, "EDGE FADE", std::to_string(s.feather_pct), "%", HoleAction::FeatherDown,
+             HoleAction::FeatherUp);
+        tile(col(0), ty + (th + gap), tw, th, "INWARD", std::to_string(inward), "", HoleAction::InDown, HoleAction::InUp);
+        tile(col(1), ty + (th + gap), tw, th, "HEIGHT", std::to_string(up), "", HoleAction::UpDown, HoleAction::UpUp);
+        tile(col(0), ty + 2 * (th + gap), tw, th, "DEPTH", std::to_string(depth), "%", HoleAction::DepthDown,
+             HoleAction::DepthUp);
+        tile(col(1), ty + 2 * (th + gap), tw, th, "OPACITY", std::to_string(s.opacity_pct), "%", HoleAction::OpacityDown,
+             HoleAction::OpacityUp);
+        tile(m, ty + 3 * (th + gap), kW - 2 * m, th, "SHOW AFTER", std::to_string(s.show_after_ms), "ms",
+             HoleAction::ShowDown, HoleAction::ShowUp);
+
+        // quit
+        const float qy = ty + 4 * (th + gap) + 8, qh = 100;
+        paint::rrect(c_, m, qy, kW - 2 * m, qh, 20, kButton);
+        const std::string q = "Quit Handpeek";
+        f.bold.draw(c_, (kW - f.bold.width(q, 34)) / 2, qy + qh / 2 + f.bold.cap_height(34) / 2, q, 34, red);
+        hits_.push_back({static_cast<int>(m), static_cast<int>(qy), static_cast<int>(kW - 2 * m), static_cast<int>(qh),
+                         HoleAction::Quit});
+
+        // what is wrong, if anything (most important first)
+        const char* warn = st.link == 2  ? "Not connected to SteamVR on the PC"
+                           : !st.camera  ? "Camera off: turn it on in SteamVR settings"
+                           : !st.tracker ? "Hand tracker not running"
+                                         : nullptr;
+        if (warn) f.regular.draw(c_, m, qy + qh + 52, warn, 28, red);
         return c_;
     }
 
@@ -75,28 +103,82 @@ public:
     }
 
 private:
+    static constexpr Rgba kBg{14, 20, 27, 255}, kCard{31, 35, 41, 255}, kButton{42, 48, 56, 255},
+        kText{220, 222, 223, 255}, kMuted{139, 146, 154, 255}, kWhite{255, 255, 255, 255}, kAccent{26, 159, 255, 255},
+        kTrack{61, 68, 80, 255};
+
     struct Hit {
         int x, y, w, h;
         HoleAction a;
     };
-    void button(int x, int y, int w, int h, const std::string& label, Rgba bgc, Rgba fg, HoleAction a) {
-        c_.fill(x, y, w, h, bgc);
-        c_.frame(x, y, w, h, 2, Rgba{90, 98, 112, 255});
-        int s = 4;
-        c_.text(x + (w - c_.text_width(label, s)) / 2, y + (h - 7 * s) / 2, label, s, fg);
-        hits_.push_back({x, y, w, h, a});
+
+    // A rounded status chip at (x, y) (top left); returns where the next one goes.
+    float chip(float x, float y, const std::string& label, Rgba dot, Rgba text) {
+        const UiFonts& f = UiFonts::get();
+        const float h = 56, w = 22 + 16 + 12 + f.regular.width(label, 27) + 24;
+        paint::rrect(c_, x, y, w, h, h / 2, kCard);
+        paint::circle(c_, x + 22 + 8, y + h / 2, 8, dot);
+        f.regular.draw(c_, x + 22 + 16 + 12, y + h / 2 + f.regular.cap_height(27) / 2, label, 27, text);
+        return x + w + 14;
     }
-    void value_row(int y, const std::string& label, const std::string& value, HoleAction down, HoleAction up, Rgba fg,
-                   Rgba btn) {
-        c_.text(36, y + 18, label, 4, fg);
-        button(520, y, 80, 64, "-", btn, fg, down);
-        c_.text(620 + (150 - c_.text_width(value, 4)) / 2, y + 18, value, 4, fg);
-        button(780, y, 80, 64, "+", btn, fg, up);
+    void hand_chip(float x, float y, const std::string& label, Rgba text) {
+        const UiFonts& f = UiFonts::get();
+        const float h = 56, w = 20 + 26 + 12 + f.regular.width(label, 27) + 24;
+        paint::rrect(c_, x, y, w, h, h / 2, kCard);
+        hand_icon(x + 20 + 13, y + h / 2, 0.46f, text);
+        f.regular.draw(c_, x + 20 + 26 + 12, y + h / 2 + f.regular.cap_height(27) / 2, label, 27, text);
     }
-    void toggle_row(int y, const std::string& label, bool v, const char* yes, const char* no, HoleAction a, Rgba fg,
-                    Rgba on, Rgba off) {
-        c_.text(36, y + 18, label, 4, fg);
-        button(520, y, 340, 64, v ? yes : no, v ? on : off, fg, a);
+    // An open hand (palm and fingers as rounded strokes), centred at (cx, cy); scale 1 is ~56 px tall.
+    void hand_icon(float cx, float cy, float k, Rgba col) {
+        const float r = 3.4f * k;
+        paint::rrect(c_, cx - 14 * k, cy - 2 * k, 28 * k, 26 * k, 10 * k, col);  // palm
+        const float fx[4] = {-11, -3.7f, 3.7f, 11}, top[4] = {-19, -25, -23, -16};
+        for (int i = 0; i < 4; ++i) paint::capsule(c_, cx + fx[i] * k, cy, cx + fx[i] * k, cy + top[i] * k, r, col);
+        paint::capsule(c_, cx - 13 * k, cy + 12 * k, cx - 24 * k, cy + 1 * k, r, col);  // thumb
+    }
+    // Left / Both / Right: which hands get a hole (mode: 0 both, 1 left, 2 right).
+    void segmented(float x, float y, float w, float h, int mode) {
+        const UiFonts& f = UiFonts::get();
+        paint::rrect(c_, x, y, w, h, h / 2, kButton);
+        const char* label[3] = {"Left hand", "Both hands", "Right hand"};
+        const int value[3] = {1, 0, 2};
+        const HoleAction act[3] = {HoleAction::HandsLeft, HoleAction::HandsBoth, HoleAction::HandsRight};
+        const float sw = w / 3;
+        for (int i = 0; i < 3; ++i) {
+            const float sx = x + i * sw;
+            const bool on = mode == value[i];
+            if (on) paint::rrect(c_, sx + 5, y + 5, sw - 10, h - 10, (h - 10) / 2, kAccent);
+            const float tw = f.regular.width(label[i], 27);
+            f.regular.draw(c_, sx + (sw - tw) / 2, y + h / 2 + f.regular.cap_height(27) / 2, label[i], 27,
+                           on ? kWhite : kText);
+            hits_.push_back({static_cast<int>(sx), static_cast<int>(y), static_cast<int>(sw), static_cast<int>(h), act[i]});
+        }
+    }
+    void toggle(float x, float y, bool on) {
+        const float w = 104, h = 58;
+        paint::rrect(c_, x, y, w, h, h / 2, on ? kAccent : kTrack);
+        paint::circle(c_, on ? x + w - h / 2 : x + h / 2, y + h / 2, h / 2 - 5, kWhite);
+    }
+    void round_button(float cx, float cy, bool plus, HoleAction a) {
+        const float r = 36;
+        paint::circle(c_, cx, cy, r, kButton);
+        paint::rrect(c_, cx - 13, cy - 2.5f, 26, 5, 2.5f, kWhite);
+        if (plus) paint::rrect(c_, cx - 2.5f, cy - 13, 5, 26, 2.5f, kWhite);
+        const int s = 96;  // generous target for the laser
+        hits_.push_back({static_cast<int>(cx) - s / 2, static_cast<int>(cy) - s / 2, s, s, a});
+    }
+    void tile(float x, float y, float w, float h, const std::string& label, const std::string& value,
+              const std::string& unit, HoleAction down, HoleAction up) {
+        const UiFonts& f = UiFonts::get();
+        paint::rrect(c_, x, y, w, h, 20, kCard);
+        f.regular.draw(c_, x + 26, y + 46, label, 25, kMuted);
+        const float rowy = y + 100;
+        round_button(x + 26 + 36, rowy, false, down);
+        round_button(x + w - 26 - 36, rowy, true, up);
+        const float vw = f.bold.width(value, 56), uw = unit.empty() ? 0 : 8 + f.regular.width(unit, 28);
+        const float vx = x + (w - vw - uw) / 2, vb = rowy + f.bold.cap_height(56) / 2;
+        f.bold.draw(c_, vx, vb, value, 56, kWhite);
+        if (!unit.empty()) f.regular.draw(c_, vx + vw + 8, vb, unit, 28, kMuted);
     }
 
     Canvas c_{kW, kH};

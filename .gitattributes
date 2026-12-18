@@ -5,3 +5,4 @@ scripts/handpeek-camtap text eol=lf
 *.onnx binary
 *.ncnn.param text eol=lf
 *.ncnn.bin binary
+*.ttf binary

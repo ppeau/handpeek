@@ -22,6 +22,7 @@ public:
     int width() const { return w_; }
     int height() const { return h_; }
     const uint8_t* data() const { return px_.data(); }
+    uint8_t* pixels() { return px_.data(); }
 
     void fill(int x, int y, int w, int h, Rgba c) {
         for (int j = std::max(0, y); j < std::min(h_, y + h); ++j)
