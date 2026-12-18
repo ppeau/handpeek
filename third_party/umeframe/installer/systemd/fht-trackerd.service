@@ -1,0 +1,13 @@
+[Unit]
+Description=UmeFrame daemon (camera frames -> hand tracking -> SteamVR drivers)
+After=steamvr.service
+
+[Service]
+ExecStart=%h/.local/share/frame-hand-tracking/bin/fht-trackerd
+Restart=on-failure
+RestartSec=3
+# Tracking keeps to the fastest cores SteamOS gives user programs (tracker_cpus in handtracking.conf).
+Nice=5
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,65 @@
+# --- Never commit Meta's or Valve's files (see docs/LEGAL.md) -------------
+# Quest firmware models, weights, BoltNN/QNN blobs, native libs, APKs
+# Lumi's analysis workspace (APKs, firmware models, decoded weights): never committed; docs go in docs/meta_runtime
+Hand Tracking Analysis/
+*.zip
+*.npz
+*.ff
+*.ptl
+*.pte
+*.ptez
+*.msgpack
+*.bin
+*.npy
+*.so
+*.so.*
+*.apk
+*.mbn
+raw_models/
+inspected/
+extracted_source/
+msgpack_decoded/
+native_libs/
+apk_libs/
+apks/
+rfsa_adsp/
+models/
+!models/README.md
+training_info.json
+# Hand models pulled from games you own (tools/extract_lab_hands.py) and other rigged hands: yours, never committed
+*.glb
+*.gltf
+*.fbx
+# Third-party model files (UmeTrack, Mercury): users download these themselves
+*.onnx
+!third_party/mediapipe/*.onnx
+!third_party/mediapipe/*.ncnn.bin
+*.pt
+*.pth
+*.torch.bin
+
+# --- Device dumps (may hold serials / calibration) --------------------------
+frame_probe_*.txt
+frame_probe_*.tar.gz
+frame_probe_*/
+captures/
+
+# --- Build output ------------------------------------------------------------
+build/
+build-*/
+out/
+dist/
+*.o
+*.a
+*.dll
+*.exe
+*.pdb
+CMakeUserPresets.json
+.vs/
+.vscode/
+__pycache__/
+*.pyc
+# UmeTrack weights (Meta, CC BY-NC 4.0): not committed until decided; travel via the PC folder
+third_party/umetrack/*.onnx
+third_party/umetrack/*.json
+dev/gpu_bench/out/

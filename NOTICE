@@ -1,7 +1,35 @@
 handpeek includes code adapted from the following projects.
 
-UmeFrame â€” https://github.com/Minty245/UmeFrame
-  Used in: src/camtap/camtap_protocol.h, src/camtap/camtap_shim.cpp, src/camdump/main.cpp
+steam-frame-chroma-key — https://github.com/spyjacob/steam-frame-chroma-key
+  Used in: tools/holes/gen_holes_spv.py (the method: patch the SPIR-V of vrcompositor's PC-stream shader, taken
+  from the headset itself, so its alpha lets SteamVR's passthrough show through with
+  camera/forceSceneAlphaBlending; see also https://github.com/ValveSoftware/openvr/issues/1926).
+  MIT License
+
+  Copyright (c) 2026 spyjacob
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+UmeFrame — https://github.com/Minty245/UmeFrame
+  Used as: third_party/umeframe (vendored, see third_party/UMEFRAME_VENDORED.md); its hand packet format and JSON
+  reader are compiled into handpeek-holes. Its own third-party parts keep their licences
+  (third_party/umeframe/third_party/*).
   MIT License
 
   Copyright (c) 2026 UmeFrame contributors
@@ -24,19 +52,13 @@ UmeFrame â€” https://github.com/Minty245/UmeFrame
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-OpenVR SDK â€” https://github.com/ValveSoftware/openvr
+OpenVR SDK — https://github.com/ValveSoftware/openvr
   Used as: headers/openvr.h and the prebuilt openvr_api library (downloaded at build time)
   BSD 3-Clause License, Copyright (c) 2015, Valve Corporation
 
-MediaPipe hand models â€” https://github.com/google-ai-edge/mediapipe
-  Used as: models/mediapipe/*.ncnn.{param,bin}: hand_detector and hand_landmarks_detector (from the Hand Landmarker
-  task), palm_detection_lite and hand_landmark_lite, in ncnn form as published by UmeFrame
-  (https://github.com/Minty245/UmeFrame, MIT), unchanged; sha256s match its README.
-  Apache License 2.0, Copyright The MediaPipe Authors. Full text installed as LICENSE.mediapipe.
+Vulkan headers — https://github.com/KhronosGroup/Vulkan-Headers
+  Used as: third_party/vulkan/include (unchanged), for the Vulkan layer.
+  Apache License 2.0 / MIT, Copyright The Khronos Group Inc.
 
-Parts of src/detect/mp_hands.{h,cpp} (anchors, decoding, rects from palm and landmarks) â€” adapted from UmeFrame
-  MIT License, https://github.com/Minty245/UmeFrame.
-
-ncnn â€” https://github.com/Tencent/ncnn
-  Used as: built from source (release 20261020) and linked statically into handpeek-detect.
-  BSD 3-Clause License, Copyright (C) 2017 THL A29 Limited, a Tencent company.
+handpeek does not include or redistribute any file of SteamVR or SteamOS. The shader variants are generated on
+each headset, from that headset's own files, when handpeek-holes starts.

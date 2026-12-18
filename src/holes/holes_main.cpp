@@ -1,0 +1,526 @@
+// handpeek-holes: tells handpeek's compositor layer where the hands are, so Valve's own passthrough shows through a
+// hole around each hand in the PC stream.
+//
+// Hands: UmeFrame's tracker (fht-trackerd) on 127.0.0.1:27870. Head and eyes: SteamVR. Each loop it projects each
+// palm into each eye's picture and writes an ellipse (uv centre, 1/radius) to /run/user/<uid>/handpeek-holes.
+// At start it also makes handpeek's variant of the compositor's stream shader for the installed SteamVR (needs
+// spirv-dis/spirv-as from SteamOS and python3), and turns on SteamVR's camera/forceSceneAlphaBlending.
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <openvr.h>
+
+#include <atomic>
+#include <algorithm>
+#include <cmath>
+#include <csignal>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <string>
+#include <vector>
+
+#include "fht/protocol.h"
+#include "holes/holes_panel.h"
+#include "holes/holes_shm.h"
+#include "overlay/vk_textures.h"
+#include "output/packet.h"
+#include "overlay/settings.h"
+
+namespace {
+
+std::atomic<bool> g_stop{false};
+void on_signal(int) { g_stop = true; }
+
+void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void log(const char* fmt, ...) {
+    time_t t = time(nullptr);
+    char ts[16];
+    strftime(ts, sizeof ts, "%H:%M:%S", localtime(&t));
+    fprintf(stderr, "%s handpeek-holes: ", ts);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+}
+
+int64_t mono_ns() {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+std::string home() {
+    const char* h = getenv("HOME");
+    return h ? h : "";
+}
+
+uint64_t fnv64(const std::vector<char>& v) {
+    uint64_t h = 1469598103934665603ull;
+    for (char c : v) h = (h ^ static_cast<uint8_t>(c)) * 1099511628211ull;
+    return h;
+}
+
+std::vector<char> read_file(const std::string& path) {
+    std::vector<char> v;
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return v;
+    char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) v.insert(v.end(), buf, buf + n);
+    fclose(f);
+    return v;
+}
+
+std::string exe_dir() {
+    char p[4096];
+    ssize_t n = readlink("/proc/self/exe", p, sizeof p - 1);
+    if (n <= 0) return ".";
+    p[n] = 0;
+    std::string s(p);
+    return s.substr(0, s.rfind('/'));
+}
+
+// Make ~/.local/share/handpeek/holes/h_<hash>.spv for each of Valve's shaders handpeek replaces, if not there yet.
+// made: a variant was made now (the compositor needs a restart to use it). Returns false if any is missing.
+bool ensure_shaders(bool& made) {
+    made = false;
+    bool ok = true;
+    const char* stocks[] = {"/opt/steamvr/resources/shaders/vulkan/distort_ps_achromatic_se2.spv",
+                            "/opt/steamvr/resources/shaders/vulkan/fsharp_vr_se2_ps.spv"};
+    const std::string dir = home() + "/.local/share/handpeek/holes";
+    mkdir((home() + "/.local/share/handpeek").c_str(), 0755);
+    mkdir(dir.c_str(), 0755);
+    const std::string gen = exe_dir() + "/../share/handpeek/gen_holes_spv.py";
+    for (const char* stock : stocks) {
+        auto code = read_file(stock);
+        if (code.empty()) {
+            log("can't read %s", stock);
+            ok = false;
+            continue;
+        }
+        char name[64];
+        snprintf(name, sizeof name, "h_%016llx.spv", static_cast<unsigned long long>(fnv64(code)));
+        const std::string out = dir + "/" + name;
+        struct stat st;
+        if (stat(out.c_str(), &st) == 0) continue;
+        const std::string tmp = dir + "/tmp";
+        const std::string cmd = "spirv-dis '" + std::string(stock) + "' -o '" + tmp + ".orig.spvasm' && python3 -I '" + gen +
+                                "' '" + tmp + ".orig.spvasm' '" + tmp + ".spvasm' && spirv-as --target-env vulkan1.1 '" + tmp +
+                                ".spvasm' -o '" + tmp + ".spv' && spirv-val --target-env vulkan1.1 '" + tmp + ".spv' && mv '" +
+                                tmp + ".spv' '" + out + "'";
+        int r = system(cmd.c_str());
+        if (r != 0 || stat(out.c_str(), &st) != 0) {
+            log("could not make handpeek's variant of %s (exit %d)", stock, r);
+            ok = false;
+            continue;
+        }
+        log("made %s for %s", out.c_str(), stock);
+        made = true;
+    }
+    return ok;
+}
+
+int open_udp(uint16_t port) {
+    int s = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (s < 0) return -1;
+    int one = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
+        close(s);
+        return -1;
+    }
+    return s;
+}
+
+struct V3 {
+    float x, y, z;
+};
+// m: 3x4 rigid transform (row major, as OpenVR). Inverse applied to p.
+V3 inv_apply(const vr::HmdMatrix34_t& m, V3 p) {
+    float dx = p.x - m.m[0][3], dy = p.y - m.m[1][3], dz = p.z - m.m[2][3];
+    return {m.m[0][0] * dx + m.m[1][0] * dy + m.m[2][0] * dz, m.m[0][1] * dx + m.m[1][1] * dy + m.m[2][1] * dz,
+            m.m[0][2] * dx + m.m[1][2] * dy + m.m[2][2] * dz};
+}
+V3 apply(const vr::HmdMatrix34_t& m, V3 p) {
+    return {m.m[0][0] * p.x + m.m[0][1] * p.y + m.m[0][2] * p.z + m.m[0][3],
+            m.m[1][0] * p.x + m.m[1][1] * p.y + m.m[1][2] * p.z + m.m[1][3],
+            m.m[2][0] * p.x + m.m[2][1] * p.y + m.m[2][2] * p.z + m.m[2][3]};
+}
+
+// Fine tuning, re-read every second: ~/.config/handpeek/holes.conf ("key = value" lines).
+struct Tuning {
+    int swap_eyes = 0;  // 1: the compositor's first eye is the right one
+    float dx = 0, dy = 0;  // shift of the holes, share of the picture (+ right, + down)
+    float scale = 1;       // hole size factor
+    float ex[2] = {0, 0}, ey[2] = {0, 0};  // per-eye shift (left, right), share of the picture
+    int only_eye = -1;                     // test: 0 = holes in the left eye only, 1 = right eye only
+    float sep = 0;         // + moves the left eye's holes right and the right eye's left (share of the picture)
+    int symmetric = 1;     // the stream's eye pictures are centred: widest half-angle on both sides
+    int inward = 95;       // panel: each eye's hole toward the nose, thousandths of the picture
+    int up = 100;          // panel: holes moved up, thousandths of the picture
+    int depth = 100;       // panel: % of the real eye spacing used for the holes (more = edges follow depth more)
+};
+void save_tuning(const std::string& path, const Tuning& t) {
+    const std::string tmp = path + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "w");
+    if (!f) return;
+    fprintf(f, "# handpeek holes placement (the panel writes this file)\ninward = %d\nup = %d\ndepth = %d\nsymmetric = %d\n",
+            t.inward, t.up, t.depth, t.symmetric);
+    fclose(f);
+    rename(tmp.c_str(), path.c_str());
+}
+void load_tuning(const std::string& path, Tuning& t) {
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        char k[64];
+        float v;
+        if (sscanf(line, " %63[a-z_] = %f", k, &v) != 2) continue;
+        if (!strcmp(k, "swap_eyes")) t.swap_eyes = v != 0;
+        else if (!strcmp(k, "dx")) t.dx = v;
+        else if (!strcmp(k, "dy")) t.dy = v;
+        else if (!strcmp(k, "scale")) t.scale = v;
+        else if (!strcmp(k, "sep")) t.sep = v;
+        else if (!strcmp(k, "dx_left")) t.ex[0] = v;
+        else if (!strcmp(k, "dy_left")) t.ey[0] = v;
+        else if (!strcmp(k, "dx_right")) t.ex[1] = v;
+        else if (!strcmp(k, "dy_right")) t.ey[1] = v;
+        else if (!strcmp(k, "only_eye")) t.only_eye = static_cast<int>(v);
+        else if (!strcmp(k, "symmetric")) t.symmetric = v != 0;
+        else if (!strcmp(k, "inward")) t.inward = static_cast<int>(v);
+        else if (!strcmp(k, "up")) t.up = static_cast<int>(v);
+        else if (!strcmp(k, "depth")) t.depth = static_cast<int>(v);
+    }
+    fclose(f);
+}
+
+struct Hand {
+    bool have = false;
+    V3 world{};
+    int64_t seen_ns = 0;
+};
+
+}  // namespace
+
+// The SteamVR app the user starts from the menu (not started automatically).
+constexpr const char* kAppKey = "handpeek.holes";
+bool register_app() {
+    const std::string dir = home() + "/.local/share/handpeek";
+    const std::string manifest = dir + "/handpeek.vrmanifest";
+    const std::string bin = dir + "/current/bin/handpeek-holes";
+    FILE* f = fopen(manifest.c_str(), "w");
+    if (!f) return false;
+    fprintf(f,
+            "{\n  \"source\": \"builtin\",\n  \"applications\": [{\n    \"app_key\": \"%s\",\n"
+            "    \"launch_type\": \"binary\",\n    \"binary_path_linux\": \"%s\",\n"
+            "    \"is_dashboard_overlay\": true,\n    \"show_overlay_in_quicklaunch\": true,\n"
+            "    \"image_path\": \"%s\",\n    \"strings\": { \"en_us\": { \"name\": \"Handpeek\", "
+            "\"description\": \"Passthrough holes around the hands\" } }\n  }]\n}\n",
+            kAppKey, bin.c_str(), (dir + "/current/share/handpeek/handpeek.png").c_str());
+    fclose(f);
+    vr::EVRInitError err = vr::VRInitError_None;
+    vr::VR_Init(&err, vr::VRApplication_Utility);
+    if (err != vr::VRInitError_None) {
+        log("SteamVR not reachable: %s", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+        return false;
+    }
+    vr::VRApplications()->RemoveApplicationManifest(manifest.c_str());  // re-read it if it was already known
+    vr::EVRApplicationError ae = vr::VRApplications()->AddApplicationManifest(manifest.c_str(), false);
+    // Started by the user from the dashboard's "+" menu, never automatically.
+    vr::VRApplications()->SetApplicationAutoLaunch(kAppKey, false);
+    log("registered %s (%s): %s", kAppKey, manifest.c_str(), vr::VRApplications()->GetApplicationsErrorNameFromEnum(ae));
+    vr::VR_Shutdown();
+    return ae == vr::VRApplicationError_None;
+}
+
+std::vector<uint8_t> make_icon(int n) {
+    std::vector<uint8_t> px(static_cast<size_t>(n) * n * 4, 0);
+    const float c = (n - 1) * 0.5f;
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            float d = std::hypot(x - c, y - c) / (n * 0.5f);
+            uint8_t* p = &px[(static_cast<size_t>(y) * n + x) * 4];
+            if (d < 0.92f && d > 0.72f) p[0] = 64, p[1] = 170, p[2] = 255, p[3] = 255;
+            else if (d <= 0.72f) p[0] = 40, p[1] = 46, p[2] = 56, p[3] = static_cast<uint8_t>(255 * (1 - d * 0.6f));
+        }
+    return px;
+}
+
+bool compositor_ready() {
+    auto log_text = read_file("/run/user/" + std::to_string(getuid()) + "/handpeek-holes-layer.log");
+    return std::string(log_text.begin(), log_text.end()).find("uses a handpeek shader") != std::string::npos;
+}
+
+int main(int argc, char** argv) {
+    bool verbose = false;
+    float predict_s = 0.0f;
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--verbose")) verbose = true;
+        else if (!strcmp(argv[i], "--predict") && i + 1 < argc) predict_s = static_cast<float>(atof(argv[++i]));
+        else if (!strcmp(argv[i], "--register")) return register_app() ? 0 : 1;
+    }
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
+    setvbuf(stderr, nullptr, _IOLBF, 0);
+
+    bool made = false;
+    ensure_shaders(made);
+
+    vr::EVRInitError err = vr::VRInitError_None;
+    vr::VR_Init(&err, vr::VRApplication_Overlay);
+    if (err != vr::VRInitError_None) {
+        log("SteamVR not reachable: %s", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+        return 1;
+    }
+    vr::EVRSettingsError se = vr::VRSettingsError_None;
+    if (!vr::VRSettings()->GetBool("camera", "forceSceneAlphaBlending", &se) || se != vr::VRSettingsError_None) {
+        vr::VRSettings()->SetBool("camera", "forceSceneAlphaBlending", true, &se);
+        log("turned on camera/forceSceneAlphaBlending (%d): SteamVR must restart once", se);
+    }
+    if (made) log("new compositor shaders: SteamVR must restart once for them");
+
+    // Shared file
+    const std::string path = handpeek::holes_shm_path();
+    int fd = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0 || ftruncate(fd, sizeof(handpeek::HolesShm)) != 0) {
+        log("can't create %s", path.c_str());
+        return 1;
+    }
+    auto* shm = static_cast<handpeek::HolesShm*>(
+        mmap(nullptr, sizeof(handpeek::HolesShm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+    close(fd);
+    if (shm == MAP_FAILED) return 1;
+    shm->magic = handpeek::kHolesMagic;
+
+    int udp = open_udp(fht::wire::kDefaultPort);
+    if (udp < 0) log("can't listen for hands on 127.0.0.1:%d: another program has it", fht::wire::kDefaultPort);
+
+    const std::string conf = handpeek::config_path();
+    handpeek::Settings set;
+    handpeek::load_settings(conf, set);
+    long long conf_mtime = handpeek::file_mtime_ns(conf);
+    const std::string tune_path = home() + "/.config/handpeek/holes.conf";
+    Tuning tune;
+    load_tuning(tune_path, tune);
+    long long tune_mtime = handpeek::file_mtime_ns(tune_path);
+
+    // Dashboard panel
+    vr::IVROverlay* ov = vr::VROverlay();
+    std::string e;
+    handpeek::VkTextures vk;
+    const bool have_vk = vk.init(e);
+    if (!have_vk) log("no panel: %s", e.c_str());
+    handpeek::VkTextures::Target panel_tex, thumb_tex;
+    vr::VROverlayHandle_t panel_ov = vr::k_ulOverlayHandleInvalid, thumb_ov = vr::k_ulOverlayHandleInvalid;
+    if (have_vk) {
+        vk.own(panel_tex);
+        vk.own(thumb_tex);
+        if (ov->CreateDashboardOverlay("handpeek.holes.panel", "Handpeek", &panel_ov, &thumb_ov) == vr::VROverlayError_None) {
+            ov->SetOverlayWidthInMeters(panel_ov, 2.0f);
+            ov->SetOverlayInputMethod(panel_ov, vr::VROverlayInputMethod_Mouse);
+            vr::HmdVector2_t scale{static_cast<float>(handpeek::HolesPanel::kW), static_cast<float>(handpeek::HolesPanel::kH)};
+            ov->SetOverlayMouseScale(panel_ov, &scale);
+            auto icon = make_icon(96);
+            vk.upload(thumb_tex, icon.data(), 96, 96, ov, thumb_ov);
+        } else {
+            log("can't add the dashboard panel");
+        }
+    }
+    handpeek::HolesPanel panel;
+    handpeek::HoleStatus status;
+    bool panel_dirty = true;
+    int64_t last_status = 0;
+
+    vr::HmdMatrix34_t eye_to_head[2];
+    float proj[2][4];  // left, right, top, bottom tangents (OpenVR: top < bottom, y down)
+    for (int e = 0; e < 2; ++e) {
+        eye_to_head[e] = vr::VRSystem()->GetEyeToHeadTransform(static_cast<vr::EVREye>(e));
+        vr::VRSystem()->GetProjectionRaw(static_cast<vr::EVREye>(e), &proj[e][0], &proj[e][1], &proj[e][2], &proj[e][3]);
+        log("eye %d: l %.3f r %.3f t %.3f b %.3f, at %+.3f %+.3f %+.3f", e, proj[e][0], proj[e][1], proj[e][2], proj[e][3],
+            eye_to_head[e].m[0][3], eye_to_head[e].m[1][3], eye_to_head[e].m[2][3]);
+    }
+
+    Hand hands[2];
+    std::vector<uint8_t> pkt(4096);
+    int64_t last_log = mono_ns(), packets = 0, loops = 0, packets_seen_ns = 0;
+    while (!g_stop) {
+        const int64_t now = mono_ns();
+        if (now - last_log > 1000000000LL) {
+            long long mt = handpeek::file_mtime_ns(conf);
+            if (mt != conf_mtime) conf_mtime = mt, handpeek::load_settings(conf, set), panel_dirty = true;
+            long long tm = handpeek::file_mtime_ns(tune_path);
+            if (tm != tune_mtime) {
+                tune_mtime = tm, tune = Tuning{}, load_tuning(tune_path, tune), panel_dirty = true;
+                log("tuning: swap_eyes %d dx %.3f dy %.3f scale %.2f", tune.swap_eyes, tune.dx, tune.dy, tune.scale);
+            }
+        }
+
+        // SteamVR events and panel clicks
+        vr::VREvent_t ev;
+        while (vr::VRSystem()->PollNextEvent(&ev, sizeof(ev)))
+            if (ev.eventType == vr::VREvent_Quit) {
+                vr::VRSystem()->AcknowledgeQuit_Exiting();
+                g_stop = true;
+            }
+        while (panel_ov != vr::k_ulOverlayHandleInvalid && ov->PollNextOverlayEvent(panel_ov, &ev, sizeof(ev))) {
+            if (ev.eventType != vr::VREvent_MouseButtonDown) continue;
+            const int x = static_cast<int>(ev.data.mouse.x), y = handpeek::HolesPanel::kH - static_cast<int>(ev.data.mouse.y);
+            using A = handpeek::HoleAction;
+            const A a = panel.hit(x, y);
+            bool tune_changed = false;
+            switch (a) {
+                case A::Toggle: set.enabled = !set.enabled; break;
+                case A::SizeDown: set.diameter_cm -= 1; break;
+                case A::SizeUp: set.diameter_cm += 1; break;
+                case A::FeatherDown: set.feather_pct -= 5; break;
+                case A::FeatherUp: set.feather_pct += 5; break;
+                case A::OpacityDown: set.opacity_pct -= 10; break;
+                case A::OpacityUp: set.opacity_pct += 10; break;
+                case A::InDown: tune.inward -= 5, tune_changed = true; break;
+                case A::InUp: tune.inward += 5, tune_changed = true; break;
+                case A::UpDown: tune.up -= 5, tune_changed = true; break;
+                case A::UpUp: tune.up += 5, tune_changed = true; break;
+                case A::DepthDown: tune.depth = std::max(0, tune.depth - 25), tune_changed = true; break;
+                case A::DepthUp: tune.depth = std::min(1000, tune.depth + 25), tune_changed = true; break;
+                case A::Quit: g_stop = true; break;
+                case A::None: break;
+            }
+            if (a == A::None || a == A::Quit) continue;
+            if (tune_changed) {
+                save_tuning(tune_path, tune);
+                tune_mtime = handpeek::file_mtime_ns(tune_path);
+            } else {
+                set.clamp();
+                handpeek::save_settings(conf, set);
+                conf_mtime = handpeek::file_mtime_ns(conf);
+            }
+            panel_dirty = true;
+        }
+        if (now - last_status > 2000000000LL) {
+            last_status = now;
+            handpeek::HoleStatus st;
+            for (auto& hv : hands) st.hands += hv.have && now - hv.seen_ns < 300000000;
+            st.tracker = packets_seen_ns && now - packets_seen_ns < 2000000000LL;
+            st.compositor = compositor_ready();
+            if (st.hands != status.hands || st.tracker != status.tracker || st.compositor != status.compositor) panel_dirty = true;
+            status = st;
+        }
+        if (panel_dirty && panel_ov != vr::k_ulOverlayHandleInvalid) {
+            const handpeek::Canvas& c = panel.draw(set, tune.inward, tune.up, tune.depth, status);
+            vk.upload(panel_tex, c.data(), handpeek::HolesPanel::kW, handpeek::HolesPanel::kH, ov, panel_ov);
+            panel_dirty = false;
+        }
+
+        vr::TrackedDevicePose_t hp{};
+        vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, predict_s, &hp, 1);
+
+        for (;;) {
+            ssize_t n = udp >= 0 ? recv(udp, pkt.data(), pkt.size(), 0) : -1;
+            if (n <= 0) break;
+            fht::wire::Packet p;
+            if (!fht::read_packet(pkt.data(), static_cast<int>(n), p) || (p.flags & fht::wire::kAhead)) continue;
+            ++packets;
+            packets_seen_ns = now;
+            const bool room = p.flags & fht::wire::kRoomSpace;
+            if (!room && !hp.bPoseIsValid) continue;
+            for (int k = 0; k < 2; ++k) {
+                const auto& h = p.hands[k];
+                if (!h.tracked) continue;
+                const auto& palm = h.joints[0].pose;
+                V3 v{palm.px, palm.py, palm.pz};
+                Hand& hv = hands[h.side == 1 ? 1 : 0];
+                hv.world = room ? v : apply(hp.mDeviceToAbsoluteTracking, v);
+                hv.have = true;
+                hv.seen_ns = now;
+            }
+        }
+
+        handpeek::HolesPush out;
+        handpeek::holes_off(out);
+        out.params[0] = 1.0f - set.feather_pct / 100.0f;
+        out.params[1] = set.opacity_pct / 100.0f;
+        const float radius = set.diameter_cm / 200.0f;
+        V3 dbg_head[2] = {};
+        int64_t dbg_age[2] = {-1, -1};
+        if (set.enabled && hp.bPoseIsValid) {
+            for (int k = 0; k < 2; ++k) {
+                const Hand& hv = hands[k];
+                if (!hv.have || now - hv.seen_ns > static_cast<int64_t>(set.hold_ms) * 1000000LL) continue;
+                V3 in_head = inv_apply(hp.mDeviceToAbsoluteTracking, hv.world);
+                dbg_head[k] = in_head, dbg_age[k] = (now - hv.seen_ns) / 1000000;
+                for (int e = 0; e < 2; ++e) {
+                    // depth: the eyes are spread by this factor, so the holes' edges move more in depth with the hand
+                    vr::HmdMatrix34_t eh = eye_to_head[e];
+                    eh.m[0][3] *= tune.depth / 100.0f;
+                    V3 q = inv_apply(eh, in_head);
+                    if (q.z > -0.05f) continue;  // behind or at the eye
+                    const float dist = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z);
+                    const float tx = q.x / -q.z, ty = -q.y / -q.z;  // tangents, y down
+                    float l = proj[e][0], r = proj[e][1], t = proj[e][2], b = proj[e][3];
+                    if (tune.symmetric) {
+                        const float h = std::max(-l, r), v = std::max(-t, b);
+                        l = -h, r = h, t = -v, b = v;
+                    }
+                    const float ang = radius * tune.scale / dist;
+                    float* o = out.hand[(tune.swap_eyes ? 1 - e : e) * 2 + k];
+                    if (tune.only_eye >= 0 && tune.only_eye != e) continue;
+                    const float in = tune.inward / 1000.0f;
+                    o[0] = (tx - l) / (r - l) + tune.dx + (e == 0 ? tune.sep + in : -tune.sep - in) + tune.ex[e];
+                    o[1] = (ty - t) / (b - t) + tune.dy - tune.up / 1000.0f + tune.ey[e];
+                    o[2] = (r - l) / ang;
+                    o[3] = (b - t) / ang;
+                }
+            }
+        }
+        __atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELEASE);
+        __atomic_thread_fence(__ATOMIC_RELEASE);
+        shm->push = out;
+        shm->written_ns = now;
+        __atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELEASE);
+
+        ++loops;
+        if (now - last_log > 1000000000LL) {
+            if (verbose)
+                log("hands in head frame: left (%+.2f %+.2f %+.2f) %lld ms, right (%+.2f %+.2f %+.2f) %lld ms; pose %d enabled %d",
+                    dbg_head[0].x, dbg_head[0].y, dbg_head[0].z, (long long)dbg_age[0], dbg_head[1].x, dbg_head[1].y,
+                    dbg_head[1].z, (long long)dbg_age[1], hp.bPoseIsValid, set.enabled);
+            if (verbose)
+                log("%lld packets/s, %lld loops/s; left %s (%.2f %.2f), right %s (%.2f %.2f) in the left eye", (long long)packets,
+                    (long long)loops, hands[0].have ? "seen" : "-", out.hand[0][0], out.hand[0][1], hands[1].have ? "seen" : "-",
+                    out.hand[1][0], out.hand[1][1]);
+            packets = loops = 0;
+            last_log = now;
+        }
+        usleep(5000);
+    }
+    handpeek::HolesPush off;
+    handpeek::holes_off(off);
+    __atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELEASE);
+    shm->push = off;
+    shm->written_ns = 0;
+    __atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELEASE);
+    if (panel_ov != vr::k_ulOverlayHandleInvalid) {
+        ov->ClearOverlayTexture(panel_ov), ov->ClearOverlayTexture(thumb_ov);
+        usleep(150000);
+        ov->DestroyOverlay(panel_ov);
+    }
+    vr::VR_Shutdown();
+    if (have_vk) vk.destroy();
+    log("stopped");
+    return 0;
+}

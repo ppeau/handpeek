@@ -1,0 +1,13 @@
+# ume_replay: UmeFrame's tracking backends (third_party/umeframe) fed from a Frame recording, for tuning on the PC.
+cmake_minimum_required(VERSION 3.16)
+project(ume_replay CXX)
+set(FHT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(UME "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/umeframe")
+add_subdirectory("${UME}" umeframe)
+add_executable(ume_replay ume_replay.cpp "${UME}/src/backends/backend_factory.cpp")
+target_link_libraries(ume_replay PRIVATE fht_models)
+target_compile_definitions(ume_replay PRIVATE FHT_WITH_ORT)
+get_target_property(_ort fht_models INTERFACE_LINK_LIBRARIES)
+set_target_properties(ume_replay PROPERTIES BUILD_RPATH "${FHT_ONNXRUNTIME_DIR}/lib")
+add_executable(ume_calib ume_calib.cpp)
+target_link_libraries(ume_calib PRIVATE fht_core)

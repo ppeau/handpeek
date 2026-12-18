@@ -26,26 +26,9 @@ jobs:
           name: handpeek-linux-arm64
           path: dist/handpeek-linux-arm64.tar.gz
 
-  windows-x64:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build
-        shell: pwsh
-        run: |
-          cmake -S . -B build/win64 -A x64
-          cmake --build build/win64 --config Release
-          cmake --install build/win64 --config Release --prefix stage/handpeek
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Compress-Archive -Path stage/handpeek -DestinationPath dist/handpeek-windows-x64.zip -Force
-      - uses: actions/upload-artifact@v4
-        with:
-          name: handpeek-windows-x64
-          path: dist/handpeek-windows-x64.zip
-
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux-arm64, windows-x64]
+    needs: [linux-arm64]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4

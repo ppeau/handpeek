@@ -1,0 +1,144 @@
+<rml>
+<head>
+	<title>UmeFrame</title>
+	<link type="text/rcss" href="app.rcss"/>
+	<style>
+		/* Pyrowave Link's overlay layout (overlay.rml), with choices and a confirm prompt added. */
+		body { background-color: #0b0b0f; }
+		#root { position: relative; padding: 28dp 32dp; box-sizing: border-box; background-color: #0b0b0f; width: 100%; }
+		#top { justify-content: space-between; margin-bottom: 20dp; }
+		#top .mark { width: 40dp; height: 40dp; border-radius: 12dp; margin-right: 14dp; background-color: #4fe0c8; }
+		#top .mark div { width: 14dp; height: 14dp; border-radius: 7dp; margin: 13dp; background-color: #0b0b0f; }
+		#top .name { font-size: 20dp; font-weight: 600; }
+		#top .sub { font-size: 14dp; color: #8c8c9c; margin-top: 2dp; }
+		.chip { height: 40dp; line-height: 38dp; padding: 0 14dp; border-radius: 20dp; background-color: #121218; border-width: 1dp; border-color: #22222c; font-size: 14dp; color: #c9c9d4; margin-left: 10dp; }
+		.chip .dot { margin-right: 8dp; }
+		.chip.k1 { border-color: #ff7eb659; color: #ffb3d4; }
+		.chip.k1 .dot { background-color: #ff7eb6; }
+		.chip.k2 .dot { background-color: #4fe0c8; }
+		.chip.k3 .dot { background-color: #a3a3b2; }
+		.chip.k4 { border-color: #5ad17a59; color: #b8f0c8; }
+		.chip.k4 .dot { background-color: #5ad17a; }
+		.chip.k5 { border-color: #ff5a5a66; color: #ffb0b0; }
+		.chip.k5 .dot { background-color: #ff5a5a; }
+
+		#bar { margin-bottom: 20dp; }
+		.tabs { display: flex; flex-direction: row; padding: 5dp; border-radius: 16dp; background-color: #121218; border-width: 1dp; border-color: #22222c; }
+		.tabb { height: 52dp; line-height: 52dp; padding: 0 22dp; border-radius: 12dp; font-size: 17dp; font-weight: 500; color: #a3a3b2; cursor: pointer; margin-right: 6dp; }
+		.tabb:hover { color: #ededf2; }
+		.tabb.on { background-color: #4fe0c8; color: #0b0b0f; }
+
+		#card { border-radius: 16dp; background-color: #111117; border-width: 1dp; border-color: #1f1f28; padding: 4dp 24dp; }
+		.orow { min-height: 92dp; display: flex; flex-direction: row; align-items: center; border-bottom: 1dp #1b1b23; }
+		.orow.last { border-bottom-width: 0; }
+		.orow .txt { width: 300dp; flex: 0 0 300dp; margin-right: 24dp; }
+		.orow .lab { font-size: 18dp; font-weight: 500; }
+		.orow .hint { font-size: 14dp; color: #8c8c9c; margin-top: 4dp; }
+		.orow .note { font-size: 13dp; color: #ff9cc8; margin-top: 4dp; }
+		.orow .ctl { flex: 1 1 auto; display: flex; flex-direction: row; justify-content: flex-end; align-items: center; }
+		.orow.off .lab, .orow.off .switch { opacity: 0.45; }
+		.orow .pend { font-size: 13dp; color: #ff9cc8; margin-top: 4dp; }
+
+		/* bigger hit targets for the laser */
+		.orow .switch { width: 72dp; height: 40dp; border-radius: 20dp; padding: 5dp; }
+		.orow .switch .knob { width: 30dp; height: 30dp; border-radius: 15dp; }
+		.orow .switch.on .knob { margin-left: 32dp; }
+		.orow .segs { padding: 5dp; border-radius: 16dp; }
+		.orow .seg { height: 48dp; line-height: 48dp; padding: 0 16dp; border-radius: 12dp; font-size: 15dp; margin-right: 4dp; }
+		.orow .seg.on { background-color: #ff7eb624; color: #ffb3d4; border-width: 1dp; border-color: #ff7eb673; line-height: 46dp; }
+		.orow .seg.off { color: #4a4a58; cursor: auto; }
+		.orow .seg.off:hover { color: #4a4a58; }
+		.sw { width: 44dp; height: 44dp; border-radius: 22dp; margin-left: 10dp; border-width: 3dp; border-color: #0b0b0f00; cursor: pointer; }
+		.sw.on { border-color: #ffffff; }
+		.sw.auto { width: auto; padding: 0 14dp; line-height: 38dp; font-size: 15dp; font-weight: 500; color: #a3a3b2; background-color: #1b1b24; border-color: #2a2a36; }
+		.sw.auto.on { color: #ffb3d4; border-color: #ff7eb673; background-color: #ff7eb624; }
+		.empty { font-size: 14dp; color: #5c5c6a; }
+
+		#foot { justify-content: space-between; margin-top: 20dp; height: 52dp; }
+		#foot .muted { font-size: 14dp; }
+		.pill { height: 52dp; line-height: 50dp; padding: 0 20dp; border-radius: 12dp; font-size: 16dp; font-weight: 500; background-color: #1b1b24; border-width: 1dp; border-color: #2a2a36; cursor: pointer; margin-left: 10dp; }
+		.pill:hover { background-color: #22222d; }
+		.pill.go { background-color: #4fe0c8; border-color: #4fe0c8; color: #0b0b0f; }
+		.pill.go:hover { background-color: #6be8d3; }
+		.pill.danger { color: #ffb3d4; border-color: #ff7eb659; background-color: #ff7eb614; }
+		.pill.danger:hover { background-color: #ff7eb624; }
+		#apply { flex: 1 1 auto; justify-content: space-between; padding: 0 6dp 0 18dp; border-radius: 14dp; background-color: #ff7eb614; border-width: 1dp; border-color: #ff7eb659; }
+		#apply span { font-size: 15dp; color: #ffb3d4; }
+		#apply .pill { height: 42dp; line-height: 40dp; }
+
+		#shade { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: #0b0b0fd9; z-index: 10; }
+		#ask { position: absolute; left: 160dp; right: 160dp; top: 120dp; z-index: 11; border-radius: 18dp; background-color: #15151c; border-width: 1dp; border-color: #2a2a36; padding: 28dp 30dp 24dp; }
+		#ask .t { font-size: 22dp; font-weight: 600; margin-bottom: 10dp; }
+		#ask .x { font-size: 16dp; color: #a3a3b2; line-height: 24dp; margin-bottom: 24dp; }
+		#ask .row { justify-content: flex-end; }
+		.error { margin-top: 10dp; font-size: 14dp; }
+	</style>
+</head>
+<body>
+<div id="root" data-model="page">
+	<div id="top" class="row">
+		<div class="row">
+			<div class="mark"><div/></div>
+			<div class="col"><div class="name">UmeFrame</div><div class="sub">Changes apply instantly, unless they say otherwise</div></div>
+		</div>
+		<div class="row">
+			<div class="chip row" data-for="c : chips" data-class-k1="c.kind == 1" data-class-k2="c.kind == 2" data-class-k3="c.kind == 3" data-class-k4="c.kind == 4" data-class-k5="c.kind == 5"><span class="dot"></span><span>{{c.text}}</span></div>
+		</div>
+	</div>
+
+	<div id="bar" class="row">
+		<div class="tabs">
+			<div class="tabb" data-for="t : tabs" data-class-on="t.on" data-event-click="tab(t.id)">{{t.label}}</div>
+		</div>
+	</div>
+
+	<div id="card" data-for="card : cards" data-if="card.shown">
+		<div class="orow" data-for="r : card.rows" data-class-last="r.last" data-class-off="r.off">
+			<div class="txt">
+				<div class="lab">{{r.label}}</div>
+				<div class="hint">{{r.hint}}</div>
+				<div class="note" data-if="r.note != ''">{{r.note}}</div>
+				<div class="pend" data-if="r.pending">Not applied yet</div>
+			</div>
+			<div class="ctl" data-if="r.kind == 'switch'">
+				<div class="switch" data-class-on="r.on" data-event-click="toggle(r.key)"><div class="knob"/></div>
+			</div>
+			<div class="ctl" data-if="r.kind == 'choice'">
+				<div class="segs" data-if="r.options.size > 0">
+					<div class="seg" data-for="o : r.options" data-class-on="o.on" data-class-off="o.off" data-event-click="choose(r.key, o.id)">{{o.label}}</div>
+				</div>
+				<span class="empty" data-if="r.options.size == 0">None yet</span>
+			</div>
+			<div class="ctl" data-if="r.kind == 'swatches'">
+				<div data-for="o : r.options" class="sw" data-class-on="o.on" data-class-auto="o.swatch == ''"
+				     data-style-background-color="o.swatch == '' ? '#1b1b24' : o.swatch" data-event-click="choose(r.key, o.id)"><span data-if="o.swatch == ''">{{o.label}}</span></div>
+			</div>
+		</div>
+	</div>
+	<div class="error" data-if="error != ''">{{error}}</div>
+
+	<div id="foot" class="row">
+		<div id="apply" class="row" data-if="apply_shown">
+			<span>{{apply_note}}</span>
+			<div class="row">
+				<div class="pill" data-event-click="action('undo')">Undo</div>
+				<div class="pill go" data-event-click="action('apply')">Apply</div>
+			</div>
+		</div>
+		<span class="muted" data-if="!apply_shown">Settings files: ~/.config/frame-hand-tracking</span>
+		<div class="pill" data-if="closable" data-event-click="action('close')">Close</div>
+	</div>
+
+	<div id="shade" data-if="confirm_shown"/>
+	<div id="ask" data-if="confirm_shown">
+		<div class="t">Turn hand tracking off?</div>
+		<div class="x">Your hands stop working straight away. To turn it back on, you'll need a controller
+			(open this page again, or set enabled = 1 in handtracking.conf).</div>
+		<div class="row">
+			<div class="pill go" data-event-click="action('confirm_keep')">Keep it on</div>
+			<div class="pill danger" data-event-click="action('confirm_off')">Turn off</div>
+		</div>
+	</div>
+</div>
+</body>
+</rml>

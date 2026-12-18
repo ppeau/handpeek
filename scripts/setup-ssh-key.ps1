@@ -4,7 +4,7 @@
   asks for a password again. You type the Frame's password once, here.
 
 .EXAMPLE
-  .\scripts\setup-ssh-key.ps1 -Target steamos@192.168.1.50
+  .\scripts\setup-ssh-key.ps1 -Target steamos@steamframe.local
 #>
 param([Parameter(Mandatory)][string]$Target)
 $ErrorActionPreference = "Stop"

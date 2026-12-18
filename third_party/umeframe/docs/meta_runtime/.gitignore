@@ -1,0 +1,16 @@
+# Meta model data stays private
+inspected/
+raw_models/
+q3s_pull/
+*.npz
+*.npy
+*.bin
+*.ptl
+*.pte
+*.ptez
+*.so
+*.msgpack
+*.apk
+training_info.json
+*.onnx
+onnx/

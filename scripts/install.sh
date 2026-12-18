@@ -75,8 +75,56 @@ ln -sfn "$DEST" "$PREFIX/current"
 mkdir -p "$BIN"
 for exe in "$PREFIX"/current/bin/*; do ln -sfn "$PREFIX/current/bin/$(basename "$exe")" "$BIN/$(basename "$exe")"; done
 
+# Vulkan layer for the passthrough holes (loads only into vrcompositor; ~/.config/handpeek/holes-off disables it)
+# Leftovers of handpeek's earlier experiments (camera shim, disc overlay): removed, they are no longer shipped.
+rm -f "${HOME}/.config/systemd/user/steamvr.service.d/handpeek-camtap.conf"
+if [ -f "${HOME}/.config/systemd/user/handpeek.service" ]; then
+  systemctl --user disable --now handpeek.service >/dev/null 2>&1 || true
+  rm -f "${HOME}/.config/systemd/user/handpeek.service"
+fi
+systemctl --user daemon-reload >/dev/null 2>&1 || true
+find "$BIN" -maxdepth 1 -type l -name 'handpeek*' ! -exec test -e {} \; -delete 2>/dev/null || true
+
+if [ -f "$PREFIX/current/lib/libhandpeek_holes_layer.so" ]; then
+  LAYER_DIR="${HOME}/.local/share/vulkan/implicit_layer.d"
+  mkdir -p "$LAYER_DIR"
+  cat > "$LAYER_DIR/handpeek_holes.json" <<EOF
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_HANDPEEK_HOLES",
+    "type": "GLOBAL",
+    "library_path": "$PREFIX/current/lib/libhandpeek_holes_layer.so",
+    "api_version": "1.3.0",
+    "implementation_version": "1",
+    "description": "handpeek: passthrough holes around the hands (vrcompositor only)",
+    "functions": { "vkNegotiateLoaderLayerInterfaceVersion": "handpeek_holes_NegotiateLoaderLayerInterfaceVersion" },
+    "disable_environment": { "HANDPEEK_HOLES_DISABLE": "1" }
+  }
+}
+EOF
+fi
+
+# "Handpeek" in the Frame's "Launch a program" menu (SteamOS desktop entry): the user starts it from there.
+mkdir -p "${HOME}/.local/share/applications"
+cat > "${HOME}/.local/share/applications/handpeek.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Handpeek
+Comment=Passthrough autour des mains
+Exec=/usr/bin/systemd-run --user --unit=handpeek-holes --collect $PREFIX/current/bin/handpeek-holes
+Icon=$PREFIX/current/share/handpeek/handpeek.png
+Terminal=false
+Categories=Utility;
+EOF
+
+# The "Handpeek" app in SteamVR's menu (the user starts it; never started automatically). Needs SteamVR running.
+if pgrep -x vrserver >/dev/null 2>&1 && [ -x "$PREFIX/current/bin/handpeek-holes" ]; then
+  "$PREFIX/current/bin/handpeek-holes" --register || say "could not register the SteamVR app (run: handpeek-holes --register)"
+fi
+
 # keep the 3 most recent versions
 ls -1dt "$PREFIX"/versions/* 2>/dev/null | tail -n +4 | xargs -r rm -rf
 
 say "installed $TAG -> $DEST"
-say "run: handpeek-probe   (Ctrl+C to stop)"
+say "start it from the Steam menu: + > Launch a program > Handpeek"

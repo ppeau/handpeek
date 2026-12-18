@@ -1,13 +1,22 @@
 # handpeek
 
-See your hands — and the keyboard, mouse or HOTAS under them — through a small
-passthrough circle around each hand while you play in VR on the **Steam Frame**.
-Everything runs on the headset, so it costs the game on your PC no VRAM and no FPS.
+See your real hands — and the keyboard, mouse or HOTAS under them — while you play a PC VR game streamed to the
+**Steam Frame**. handpeek cuts a soft round hole around each hand in the game picture, and the headset's own
+passthrough (Valve's camera image, in colour, with no distortion or lag of its own) shows through it.
 
-> Status: **phase 0** — feasibility probe. No camera or hand tracking yet.
-> Unofficial; not affiliated with Valve.
+Made for sim rigs (Star Citizen, flight and racing sims): hands at 10–70 cm, seen through two circles that follow
+them, and the rest of the view stays the game.
 
-## Install / update on the Steam Frame
+> Unofficial. Not affiliated with or endorsed by Valve.
+
+## Requirements
+
+- A Steam Frame (SteamOS), with SteamVR **streaming from a PC**. The holes only appear in the PC stream; games
+  running on the headset itself are not covered.
+- [UmeFrame](https://github.com/Minty245/UmeFrame)'s hand tracker (`fht-trackerd`) installed and running on the
+  headset: handpeek reads the hands from it. Follow UmeFrame's install instructions.
+
+## Install / update
 
 From a terminal on the headset (or over SSH):
 
@@ -15,39 +24,71 @@ From a terminal on the headset (or over SSH):
 curl -fsSL https://raw.githubusercontent.com/ppeau/handpeek/main/scripts/install.sh | bash
 ```
 
-Run it again to update. Everything goes in `~/.local/share/handpeek` (no root).
-While the repository is private, prefix the command with `GITHUB_TOKEN=<token>`.
+Run it again to update. Everything goes in your home folder (`~/.local/share/handpeek`, no root, nothing of
+SteamOS or SteamVR is modified). **Restart SteamVR once** after the first install.
 
-## Phase 0 test: is our overlay visible over everything?
+## Use
 
-`handpeek-probe` shows a cyan disc with a magenta ring, below and in front of your
-eyes (where your hands rest on a desk). Run it, then check:
+1. Start SteamVR on the PC, so the headset shows the PC stream.
+2. In the headset's menu bar: **+ › Launch a program › Handpeek**.
+3. Its panel appears in the bar. Everything you change there applies at once:
+   - **Trous** — holes on / off
+   - **Taille** — hole size at the hand (cm)
+   - **Fondu du bord** — how soft the edge is
+   - **Vers l'intérieur** / **Hauteur** — move both holes toward the nose / up, to sit them on your hands
+   - **Profondeur** — how strongly the holes follow your hands in depth
+   - **Opacité** — how much of the passthrough shows in the hole
+   - **Quitter Handpeek** — stops it; the holes close.
 
-1. In the SteamVR dashboard / home, with global passthrough **off**.
-2. In a game streamed from the PC (Star Citizen).
+Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
 
-```bash
-handpeek-probe                    # Ctrl+C to stop
-handpeek-probe --drop 0.4 --distance 0.5 --size 0.3
-```
+## How it works
 
-The Windows build (`handpeek-windows-x64.zip` in the releases) does the same from the
-PC side, to compare.
+- SteamVR has a setting, `camera/forceSceneAlphaBlending`, that makes the compositor draw the camera passthrough
+  wherever the streamed picture's alpha is below 1 ([openvr#1926](https://github.com/ValveSoftware/openvr/issues/1926)).
+  handpeek turns it on.
+- `libhandpeek_holes_layer.so` is a Vulkan layer that loads only into `vrcompositor`. When the compositor loads two
+  of its shaders (the PC-stream shader and the foveal-sharpening one), the layer uses variants instead that write
+  an alpha of 0 in the holes, with the hole positions read from shared memory.
+- The variants are generated **on the headset, from its own shader files**, when handpeek starts
+  (`tools/holes/gen_holes_spv.py`, with SteamOS's `spirv-dis`/`spirv-as`). No SteamVR file is shipped.
+- `handpeek-holes` reads the hands from UmeFrame's tracker, projects each one into each eye, and feeds the layer.
+
+**After a SteamOS / SteamVR update** the compositor's shaders may change. If handpeek does not recognise them,
+the layer leaves them untouched: you get the normal picture, without holes, until handpeek is updated.
+
+## Turn off / uninstall
+
+- Without uninstalling: `touch ~/.config/handpeek/holes-off`, then restart SteamVR (delete the file to re-enable).
+- Uninstall:
+
+  ```bash
+  rm -rf ~/.local/share/handpeek ~/.config/handpeek \
+         ~/.local/share/vulkan/implicit_layer.d/handpeek_holes.json \
+         ~/.local/share/applications/handpeek.desktop
+  find ~/.local/bin -maxdepth 1 -name 'handpeek*' -delete
+  ```
+
+  then restart SteamVR. (The SteamVR setting `camera/forceSceneAlphaBlending` stays on; it does nothing visible
+  without handpeek.)
 
 ## Development
 
 - Build for the Frame: `scripts/build-arm64.sh` (x86_64 Linux / WSL; needs
   `cmake ninja-build g++-aarch64-linux-gnu`).
 - Build, copy and install on the headset in one step from Windows:
-  `.\scripts\deploy.ps1 -Target user@frame-host -Run`
-- CI builds Linux ARM64 and Windows x64 on every push; pushing a `v*` tag publishes
-  a release with `SHA256SUMS`, which `install.sh` verifies.
+  `.\scripts\deploy.ps1 -Target user@frame-host`
+- CI builds on every push; pushing a `v*` tag publishes a release with `SHA256SUMS`, which `install.sh` verifies.
+- `third_party/umeframe` is a vendored copy of UmeFrame with small tracker tuning changes
+  (see `third_party/UMEFRAME_VENDORED.md`); `scripts/build-umeframe-*.sh` and `tools/ume-replay` build and tune it.
 
 ## Credits
 
-Planned camera capture and hand detection are based on
-[UmeFrame](https://github.com/Minty245/UmeFrame) (MIT). Third-party notices will be
-listed in `NOTICE` as code is brought in.
+- [steam-frame-chroma-key](https://github.com/spyjacob/steam-frame-chroma-key) by spyjacob (MIT): the
+  shader-patching method this builds on.
+- [UmeFrame](https://github.com/Minty245/UmeFrame) (MIT): hand tracking on the Frame.
+
+Full notices in [NOTICE](NOTICE).
 
 ## License
 

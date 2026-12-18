@@ -1,0 +1,182 @@
+{
+  "jsonid": "input_profile",
+  "controller_type": "fht_hand",
+  "device_class": "TrackedDeviceClass_Controller",
+  "resource_root": "fht",
+  "driver_name": "fht",
+  "input_bindingui_mode": "controller_handed",
+  "input_bindingui_left": {
+    "image": "{fht}/icons/fht_hand_left.svg"
+  },
+  "input_bindingui_right": {
+    "image": "{fht}/icons/fht_hand_right.svg"
+  },
+  "should_show_binding_errors": true,
+  "legacy_binding": "{fht}/input/legacy_bindings_fht_hand.json",
+  "input_source": {
+    "/input/index_pinch": {
+      "type": "trigger",
+      "value": true,
+      "click": true,
+      "binding_image_point": [
+        34,
+        18
+      ],
+      "order": 1
+    },
+    "/input/middle_pinch": {
+      "type": "trigger",
+      "value": true,
+      "click": true,
+      "binding_image_point": [
+        46,
+        11
+      ],
+      "order": 2
+    },
+    "/input/ring_pinch": {
+      "type": "trigger",
+      "value": true,
+      "click": true,
+      "binding_image_point": [
+        57,
+        15
+      ],
+      "order": 3
+    },
+    "/input/pinky_pinch": {
+      "type": "trigger",
+      "value": true,
+      "click": true,
+      "binding_image_point": [
+        68,
+        27
+      ],
+      "order": 4
+    },
+    "/input/grip": {
+      "type": "trigger",
+      "value": true,
+      "click": true,
+      "binding_image_point": [
+        50,
+        62
+      ],
+      "order": 5
+    },
+    "/input/system": {
+      "type": "button",
+      "click": true,
+      "binding_image_point": [
+        50,
+        94
+      ],
+      "order": 0
+    },
+    "/input/recenter": {
+      "type": "button",
+      "click": true,
+      "binding_image_point": [
+        50,
+        94
+      ],
+      "order": 0
+    },
+    "/input/skeleton/left": {
+      "type": "skeleton",
+      "side": "left",
+      "skeleton": "/skeleton/hand/left",
+      "binding_image_point": [
+        50,
+        72
+      ]
+    },
+    "/input/skeleton/right": {
+      "type": "skeleton",
+      "side": "right",
+      "skeleton": "/skeleton/hand/right",
+      "binding_image_point": [
+        50,
+        72
+      ]
+    },
+    "/pose/raw": {
+      "type": "pose",
+      "binding_image_point": [
+        34,
+        18
+      ]
+    },
+    "/pose/tip": {
+      "type": "pose",
+      "binding_image_point": [
+        34,
+        18
+      ]
+    },
+    "/pose/grip": {
+      "type": "pose",
+      "binding_image_point": [
+        50,
+        62
+      ]
+    },
+    "/pose/openxr_grip": {
+      "type": "pose",
+      "binding_image_point": [
+        50,
+        62
+      ]
+    },
+    "/pose/openxr_aim": {
+      "type": "pose",
+      "binding_image_point": [34, 18]
+    },
+    "/input/thumb_tap": {
+      "type": "button",
+      "click": true,
+      "binding_image_point": [
+        14,
+        42
+      ],
+      "order": 6
+    },
+    "/input/passthrough": {
+      "type": "button",
+      "click": true,
+      "binding_image_point": [
+        62,
+        80
+      ],
+      "order": 8
+    },
+    "/input/swipe": {
+      "type": "joystick",
+      "click": true,
+      "binding_image_point": [
+        22,
+        47
+      ],
+      "order": 7,
+      "touch": true
+    }
+  },
+  "default_bindings": [
+    {
+      "app_key": "openvr.component.vrcompositor",
+      "binding_url": "vrcompositor_bindings_fht_hand.json"
+    },
+    {
+      "app_key": "steam.app.450390",
+      "binding_url": "steam_app_450390_bindings_fht_hand.json"
+    },
+    {
+      "app_key": "steam.app.438100",
+      "binding_url": "steam_app_438100_bindings_fht_hand.json"
+    },
+    {
+      "app_key": "vrlink.client",
+      "binding_url": "legacy_bindings_fht_hand.json"
+    }
+  ]
+}

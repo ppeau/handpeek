@@ -1,0 +1,22 @@
+{
+  "__note": "Made-up test data in the layout of the Frame's /persist/xrservice.json (not a real device's calibration).",
+  "cad": {
+    "__head": {"plus_x": [-1, 0, 0], "plus_z": [0, 0, -1], "position": [0, 0, 0]},
+    "cameras": [
+      {"plus_x": [1, 0, 0], "plus_z": [0, 0, 1], "position": [-50, -20, 40]},
+      {"plus_x": [1, 0, 0], "plus_z": [0, 0, 1], "position": [50, -20, 40]}
+    ]
+  },
+  "cameras": [
+    {"sourceCamera": "slam_right", "serial": "TEST0", "width": 1000, "height": 1000,
+     "intrinsics": [{"cameraModel": "kb", "fx": 300, "fy": 300, "cx": 500, "cy": 500,
+                     "k1": 0.03, "k2": -0.008, "k3": -0.003, "k4": 0.0001},
+                    {"cameraModel": "kb_spline", "fx": 1}],
+     "extrinsics": {"plus_x": [1, 0, 0], "plus_z": [0, 0, 1], "position": [0, 0, 0], "__units": "mm"}},
+    {"sourceCamera": "slam_left", "serial": "TEST1", "width": 1000, "height": 1000,
+     "intrinsics": [{"cameraModel": "kb", "fx": 300, "fy": 300, "cx": 500, "cy": 500,
+                     "k1": 0.03, "k2": -0.008, "k3": -0.003, "k4": 0.0001}],
+     "extrinsics": {"plus_x": [1, 0, 0], "plus_z": [0, 0, 1], "position": [100, 0, 0], "__units": "mm"}}
+  ],
+  "metadata": {"device_serial": "TESTSERIAL", "flag": true, "nothing": null, "escaped": "a\"b\\u0041"}
+}
