@@ -9,18 +9,19 @@
 namespace handpeek {
 
 enum class HoleAction { None, Toggle, SizeDown, SizeUp, FeatherDown, FeatherUp, InDown, InUp, UpDown, UpUp, DepthDown,
-                        DepthUp, OpacityDown, OpacityUp, Quit };
+                        DepthUp, OpacityDown, OpacityUp, ShowDown, ShowUp, Quit };
 
 struct HoleStatus {
     int hands = 0;         // hands seen right now
     bool tracker = false;  // hand packets arriving
-    bool compositor = false;  // handpeek's compositor layer is reading the holes
+    bool compositor = false;  // the PC stream is being drawn right now (with handpeek's shader)
+    int link = 1;             // 0 PC stream here, 1 not drawn yet / headset off the head / reconnecting, 2 lost
     bool camera = true;       // SteamVR's camera (Arcturus Camera) is on: the passthrough in the holes needs it
 };
 
 class HolesPanel {
 public:
-    static constexpr int kW = 900, kH = 800;
+    static constexpr int kW = 900, kH = 860;
 
     // inward: how far each eye's hole is moved toward the nose (thousandths of the picture);
     // up: how far the holes are moved up (thousandths of the picture).
@@ -31,10 +32,10 @@ public:
             btn{52, 58, 70, 255}, on{40, 170, 90, 255}, off{170, 60, 60, 255};
         c_.fill(0, 0, kW, kH, bg);
         c_.text(36, 28, "HANDPEEK", 6, accent);
-        c_.text(36 + c_.text_width("HANDPEEK", 6) + 24, 46, "HOLES AROUND THE HANDS", 3, dim);
+        c_.text(kW - 40 - c_.text_width("BY NONAMEVR", 2), 56, "BY NONAMEVR", 2, dim);
 
         int y = 112;
-        const int step = 74;
+        const int step = 68;
         toggle_row(y, "HOLES", s.enabled, "ON", "OFF", HoleAction::Toggle, fg, on, off);
         y += step;
         value_row(y, "SIZE", std::to_string(s.diameter_cm) + " CM", HoleAction::SizeDown, HoleAction::SizeUp, fg, btn);
@@ -49,13 +50,21 @@ public:
         value_row(y, "DEPTH", std::to_string(depth) + " %", HoleAction::DepthDown, HoleAction::DepthUp, fg, btn);
         y += step;
         value_row(y, "OPACITY", std::to_string(s.opacity_pct) + " %", HoleAction::OpacityDown, HoleAction::OpacityUp, fg, btn);
-        y += 84;
+        y += step;
+        value_row(y, "SHOW AFTER", std::to_string(s.show_after_ms) + " MS", HoleAction::ShowDown, HoleAction::ShowUp, fg,
+                  btn);
+        y += 80;
         button(36, y, 824, 64, "QUIT HANDPEEK", Rgba{150, 45, 45, 255}, fg, HoleAction::Quit);
 
         std::string line = std::string("HANDS: ") + (st.tracker ? std::to_string(st.hands) : std::string("WAITING")) +
-                           "   COMPOSITOR: " + (st.compositor ? "OK" : "WAITING (PC STREAM)");
+                           "   PC LINK: " + (st.link == 0 ? "OK" : st.link == 1 ? "WAITING" : "NOT CONNECTED");
         c_.text(36, kH - 44, line, 3, dim);
-        if (!st.camera) c_.text(36, kH - 80, "CAMERA OFF: TURN IT ON IN STEAMVR SETTINGS", 3, off);
+        int wy = kH - 80;  // warnings, upward from the status line
+        if (st.link == 2) {
+            c_.text(36, wy, "NOT CONNECTED TO STEAMVR ON THE PC", 3, off);
+            wy -= 30;
+        }
+        if (!st.camera) c_.text(36, wy, "CAMERA OFF: TURN IT ON IN STEAMVR SETTINGS", 3, off);
         return c_;
     }
 

@@ -9,6 +9,14 @@ them, and the rest of the view stays the game.
 
 > Unofficial. Not affiliated with or endorsed by Valve.
 
+> [!IMPORTANT]
+> **handpeek needs the Steam Frame connected to SteamVR on your PC, streaming to the headset.** The holes are cut
+> in the picture that comes from the PC. Without the PC stream (SteamVR not started on the PC, or started but not
+> connected to the headset, e.g. after the headset restarts or wakes up, or a game running on the headset itself)
+> handpeek does nothing. When the headset is not connected to the PC, handpeek tells you in the headset: a SteamVR
+> notification, and a red line in its panel ("NOT CONNECTED TO STEAMVR ON THE PC"). It cannot reconnect them for
+> you.
+
 ## Requirements
 
 - A Steam Frame (SteamOS), with SteamVR **streaming from a PC**. The holes only appear in the PC stream; games
@@ -40,6 +48,7 @@ SteamOS or SteamVR is modified). **Restart SteamVR once** after the first instal
    - **Inward** / **Height** — move both holes toward the nose / up, to sit them on your hands
    - **Depth** — how strongly the holes follow your hands in depth
    - **Opacity** — how much of the passthrough shows in the hole
+   - **Show after** — how long a hand must be seen before its hole opens (filters out false detections)
    - **Quit Handpeek** — stops it; the holes close.
 
 Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).

@@ -124,6 +124,31 @@ void current_holes(handpeek::HolesPush& out) {
     }
 }
 
+// Tell handpeek-holes the PC stream is being drawn right now. Opened lazily (retried once a second); any failure
+// just means no beat, never an error for the compositor.
+handpeek::HolesBeat* g_beat = nullptr;
+int64_t g_beat_retry = 0, g_beat_last = 0;
+std::mutex g_beat_m;
+void beat(int64_t now) {
+    std::lock_guard<std::mutex> l(g_beat_m);
+    if (now - g_beat_last < 100000000LL) return;
+    if (!g_beat) {
+        if (now < g_beat_retry) return;
+        g_beat_retry = now + 1000000000LL;
+        int fd = open(handpeek::holes_beat_path().c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (fd < 0) return;
+        void* p = MAP_FAILED;
+        if (ftruncate(fd, sizeof(handpeek::HolesBeat)) == 0)
+            p = mmap(nullptr, sizeof(handpeek::HolesBeat), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        close(fd);
+        if (p == MAP_FAILED) return;
+        g_beat = static_cast<handpeek::HolesBeat*>(p);
+        g_beat->magic = handpeek::kBeatMagic;
+    }
+    g_beat_last = now;
+    __atomic_store_n(&g_beat->stream_ns, now, __ATOMIC_RELEASE);
+}
+
 // ---- dispatch
 struct InstanceData {
     VkInstance instance;
@@ -341,6 +366,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb, VkPipelineBindPoi
         right_eye = vx != d->cb_vp_x.end() && vx->second > 0.5f;
         ++d->pushes;
         const int64_t now = mono_ns();
+        beat(now);
         if (now - d->last_report > 300000000000LL) {
             LOG("handpeek pipelines bound %llu times in the last 5 min", static_cast<unsigned long long>(d->pushes));
             d->pushes = 0, d->last_report = now;

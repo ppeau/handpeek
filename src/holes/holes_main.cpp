@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "fht/protocol.h"
+#include "holes/hand_stats.h"
 #include "holes/holes_panel.h"
 #include "holes/holes_shm.h"
 #include "overlay/vk_textures.h"
@@ -221,7 +222,22 @@ struct Hand {
     bool have = false;
     V3 world{};
     int64_t seen_ns = 0;
+    int64_t run_ns = 0;      // start of the current run of packets with this hand (no break over kRunGapNs)
+    bool confirmed = false;  // its hole is shown (and held for hold_ms when lost): see "False hands" below
+    float dist = 0;               // last distance from the head
+    handpeek::RunStats stats;     // for the log: to tell false finds from real hands
 };
+handpeek::SpotMemory g_spots;
+constexpr int64_t kRunGapNs = 120000000;
+constexpr float kShowPresence = 0.7f;  // smoothed hand check needed to show a hand
+constexpr float kHidePresence = 0.4f;  // ... and below which a shown hand is hidden again
+constexpr float kMaxJitterM = 0.005f;  // recent fingertip jitter (wrist frame) above this: not a steady hand  // a hand missing longer than this starts a new run
+
+// One line per run of a hand that ended, with what could tell false finds from real hands.
+void end_run(Hand& hv) {
+    if (!hv.have || !hv.run_ns) return;
+    log("%s", hv.stats.finish(hv.confirmed, g_spots).c_str());
+}
 
 }  // namespace
 
@@ -269,9 +285,36 @@ std::vector<uint8_t> make_icon(int n) {
     return px;
 }
 
-bool compositor_ready() {
-    auto log_text = read_file("/run/user/" + std::to_string(getuid()) + "/handpeek-holes-layer.log");
-    return std::string(log_text.begin(), log_text.end()).find("uses a handpeek shader") != std::string::npos;
+// The PC stream is there right now: the compositor layer drew it with handpeek's shader in the last 1.5 s.
+bool stream_live(int64_t now) {
+    static const handpeek::HolesBeat* b = nullptr;
+    if (!b) {
+        int fd = open(handpeek::holes_beat_path().c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {  // an older layer (SteamVR not restarted since the update) writes no beat: its log says enough
+            auto t = read_file("/run/user/" + std::to_string(getuid()) + "/handpeek-holes-layer.log");
+            return std::string(t.begin(), t.end()).find("uses a handpeek shader") != std::string::npos;
+        }
+        struct stat sb {};
+        void* p = MAP_FAILED;
+        if (fstat(fd, &sb) == 0 && sb.st_size >= static_cast<off_t>(sizeof(handpeek::HolesBeat)))
+            p = mmap(nullptr, sizeof(handpeek::HolesBeat), PROT_READ, MAP_SHARED, fd, 0);
+        close(fd);
+        if (p == MAP_FAILED) return false;
+        b = static_cast<const handpeek::HolesBeat*>(p);
+    }
+    if (b->magic != handpeek::kBeatMagic) return false;
+    const int64_t t = __atomic_load_n(&b->stream_ns, __ATOMIC_ACQUIRE);
+    return t > 0 && now - t < 1500000000LL;
+}
+
+// A SteamVR notification in the headset (seen even with the dashboard closed).
+vr::VRNotificationId notify(vr::VROverlayHandle_t owner, const char* text) {
+    if (owner == vr::k_ulOverlayHandleInvalid || !vr::VRNotifications()) return 0;
+    vr::VRNotificationId id = 0;
+    auto r = vr::VRNotifications()->CreateNotification(owner, 0, vr::EVRNotificationType_Transient, text,
+                                                        vr::EVRNotificationStyle_Application, nullptr, &id);
+    log("notification \"%s\": %d", text, static_cast<int>(r));
+    return r == vr::VRNotificationError_OK ? id : 0;
 }
 
 int main(int argc, char** argv) {
@@ -357,6 +400,10 @@ int main(int argc, char** argv) {
     handpeek::HoleStatus status;
     bool panel_dirty = true;
     int64_t last_status = 0;
+    const int64_t started_ns = mono_ns();
+    int64_t stream_seen_ns = 0, stream_warned_ns = 0, worn_since_ns = 0;
+    vr::VRNotificationId stream_note = 0;
+    bool stream_was = false;
 
     vr::HmdMatrix34_t eye_to_head[2];
     float proj[2][4];  // left, right, top, bottom tangents (OpenVR: top < bottom, y down)
@@ -403,6 +450,8 @@ int main(int argc, char** argv) {
                 case A::FeatherUp: set.feather_pct += 5; break;
                 case A::OpacityDown: set.opacity_pct -= 10; break;
                 case A::OpacityUp: set.opacity_pct += 10; break;
+                case A::ShowDown: set.show_after_ms -= 50; break;
+                case A::ShowUp: set.show_after_ms += 50; break;
                 case A::InDown: tune.inward -= 5, tune_changed = true; break;
                 case A::InUp: tune.inward += 5, tune_changed = true; break;
                 case A::UpDown: tune.up -= 5, tune_changed = true; break;
@@ -428,11 +477,36 @@ int main(int argc, char** argv) {
             handpeek::HoleStatus st;
             for (auto& hv : hands) st.hands += hv.have && now - hv.seen_ns < 300000000;
             st.tracker = packets_seen_ns && now - packets_seen_ns < 2000000000LL;
-            st.compositor = compositor_ready();
+            st.compositor = stream_live(now);
+            if (st.compositor) stream_seen_ns = now;
+            if (st.compositor != stream_was) log("PC stream %s", st.compositor ? "is here" : "is gone");
+            stream_was = st.compositor;
+            // The compositor stops drawing while the headset is off the head (standby), and after it is put back
+            // on the PC stream takes ~20-30 s to come back: neither is a lost link. So the link counts as lost
+            // only after 40 s without the stream while the headset is worn (and Handpeek is running).
+            const bool worn = vr::VRSystem()->GetTrackedDeviceActivityLevel(vr::k_unTrackedDeviceIndex_Hmd) ==
+                              vr::k_EDeviceActivityLevel_UserInteraction;
+            if (!worn) worn_since_ns = 0;
+            else if (!worn_since_ns) worn_since_ns = now;
+            const int64_t missing_from = std::max({stream_seen_ns, worn_since_ns, started_ns});
+            st.link = st.compositor ? 0 : (worn && now - missing_from > 40000000000LL ? 2 : 1);
+            if (st.link == 2) {  // warn, then every 5 min while it lasts
+                if (!stream_warned_ns || now - stream_warned_ns > 300000000000LL) {
+                    stream_note = notify(panel_ov, "Handpeek: the Steam Frame is not connected to SteamVR on the "
+                                                   "PC. The holes only work in the PC stream: reconnect it.");
+                    stream_warned_ns = now;
+                }
+            } else {
+                stream_warned_ns = 0;
+                if (stream_note && st.compositor) {  // back: take the warning away if it is still up
+                    vr::VRNotifications()->RemoveNotification(stream_note);
+                    stream_note = 0;
+                }
+            }
             vr::EVRSettingsError cse = vr::VRSettingsError_None;
             const bool cam = vr::VRSettings()->GetBool("camera", "enableCamera", &cse);
             st.camera = cse != vr::VRSettingsError_None || cam;  // unknown: don't warn
-            if (st.hands != status.hands || st.tracker != status.tracker || st.compositor != status.compositor ||
+            if (st.hands != status.hands || st.tracker != status.tracker || st.link != status.link ||
                 st.camera != status.camera)
                 panel_dirty = true;
             status = st;
@@ -461,9 +535,31 @@ int main(int argc, char** argv) {
                 const auto& palm = h.joints[0].pose;
                 V3 v{palm.px, palm.py, palm.pz};
                 Hand& hv = hands[h.side == 1 ? 1 : 0];
+                if (!hv.have || now - hv.seen_ns > kRunGapNs) {
+                    end_run(hv);
+                    hv.run_ns = now, hv.confirmed = false;
+                    hv.stats.start(h.side == 1 ? 1 : 0, now, g_spots);
+                }
                 hv.world = room ? v : apply(hp.mDeviceToAbsoluteTracking, v);
+                if (hp.bPoseIsValid) hv.stats.add(h, room, hp.mDeviceToAbsoluteTracking, now);
                 hv.have = true;
                 hv.seen_ns = now;
+                {
+                    V3 ph = room ? (hp.bPoseIsValid ? inv_apply(hp.mDeviceToAbsoluteTracking, v) : V3{0, 0, 0}) : v;
+                    hv.dist = std::sqrt(ph.x * ph.x + ph.y * ph.y + ph.z * ph.z);
+                }
+                // False hands (a tissue, a sheet of paper, a knee...): the tracker keeps them for seconds, but its
+                // own "is this a hand?" check scores them low, while real hands in any pose (open, fist, gripping,
+                // still) score high (recorded 2026-12-18: real median 0.94-0.97, false 0.13-0.55). Finds that die
+                // before any check have fingertips jumping 15-30 mm a frame (real hands: ~1 mm).
+                // Shown once checked high with steady fingers; hidden again when the check falls well below.
+                const float pres = hv.stats.presence(), jit = hv.stats.jitter();
+                const bool old_enough = now - hv.run_ns >= static_cast<int64_t>(set.show_after_ms) * 1000000LL;
+                if (!hv.confirmed && old_enough && hv.stats.verified() && pres >= kShowPresence && jit >= 0 &&
+                    jit < kMaxJitterM)
+                    hv.confirmed = true, hv.stats.mark_shown(now);
+                else if (hv.confirmed && pres >= 0 && pres < kHidePresence)
+                    hv.confirmed = false;  // hidden at once: no hold for a hand the tracker itself doubts
             }
         }
 
@@ -478,7 +574,8 @@ int main(int argc, char** argv) {
         if (set.enabled && hp.bPoseIsValid) {
             for (int k = 0; k < 2; ++k) {
                 const Hand& hv = hands[k];
-                if (!hv.have || now - hv.seen_ns > static_cast<int64_t>(set.hold_ms) * 1000000LL) continue;
+                if (!hv.have || !hv.confirmed) continue;  // not seen long enough yet: maybe a false find
+                if (now - hv.seen_ns > static_cast<int64_t>(set.hold_ms) * 1000000LL) continue;
                 V3 in_head = inv_apply(hp.mDeviceToAbsoluteTracking, hv.world);
                 dbg_head[k] = in_head, dbg_age[k] = (now - hv.seen_ns) / 1000000;
                 for (int e = 0; e < 2; ++e) {

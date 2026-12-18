@@ -30,4 +30,14 @@ inline void holes_off(HolesPush& h) {
 
 inline std::string holes_shm_path() { return "/run/user/" + std::to_string(getuid()) + "/handpeek-holes"; }
 
+// Written by the compositor layer (the other way round): when it last drew the PC stream with handpeek's shader.
+// handpeek-holes reads it to tell whether the PC stream is there right now.
+constexpr uint32_t kBeatMagic = 0x42454154;  // "BEAT"
+struct HolesBeat {
+    uint32_t magic;
+    uint32_t pad;
+    int64_t stream_ns;  // CLOCK_MONOTONIC
+};
+inline std::string holes_beat_path() { return "/run/user/" + std::to_string(getuid()) + "/handpeek-holes-beat"; }
+
 }  // namespace handpeek

@@ -23,6 +23,8 @@ struct Settings {
     bool test_disc = false;   // a disc 45 cm ahead and 25 cm down, without hands, to check the picture lines up
     int resolution = 384;     // texels across a circle's picture
     int hold_ms = 1500;       // a lost hand's circle stays this long, then fades out
+    int show_after_ms = 200;  // a hand must be seen this long without a break before its hole opens (false finds
+                              // are short); hold_ms only applies to hands that got there
     int fade_ms = 300;        // fade in / out time
     bool stereo = true;       // place circles at the distance measured by the two colour cameras
     float smoothing = 0.2f;   // 0 = none, 0.9 = heavy (hand position)
@@ -34,6 +36,7 @@ struct Settings {
         brightness_pct = std::clamp(brightness_pct, 40, 250);
         resolution = std::clamp(resolution, 64, 512);
         hold_ms = std::clamp(hold_ms, 0, 5000);
+        show_after_ms = std::clamp(show_after_ms, 0, 2000);
         fade_ms = std::clamp(fade_ms, 0, 2000);
         smoothing = std::clamp(smoothing, 0.0f, 0.95f);
     }
@@ -69,6 +72,7 @@ inline bool load_settings(const std::string& path, Settings& s) {
         else if (k == "test_disc") s.test_disc = i != 0;
         else if (k == "resolution") s.resolution = i;
         else if (k == "hold_ms") s.hold_ms = i;
+        else if (k == "show_after_ms") s.show_after_ms = i;
         else if (k == "fade_ms") s.fade_ms = i;
         else if (k == "stereo") s.stereo = i != 0;
         else if (k == "smoothing") s.smoothing = static_cast<float>(std::atof(v.c_str()));
@@ -90,9 +94,10 @@ inline bool save_settings(const std::string& path, const Settings& s) {
     std::fprintf(f,
                  "# handpeek settings (the dashboard panel writes this file; edits by hand are read within a second)\n"
                  "enabled = %d\ndiameter_cm = %d\nfeather_pct = %d\nopacity_pct = %d\nbrightness_pct = %d\n"
-                 "test_disc = %d\nresolution = %d\nhold_ms = %d\nfade_ms = %d\nsmoothing = %.2f\nstereo = %d\n",
+                 "test_disc = %d\nresolution = %d\nhold_ms = %d\nshow_after_ms = %d\nfade_ms = %d\n"
+                 "smoothing = %.2f\nstereo = %d\n",
                  s.enabled ? 1 : 0, s.diameter_cm, s.feather_pct, s.opacity_pct, s.brightness_pct, s.test_disc ? 1 : 0,
-                 s.resolution, s.hold_ms, s.fade_ms, s.smoothing, s.stereo);
+                 s.resolution, s.hold_ms, s.show_after_ms, s.fade_ms, s.smoothing, s.stereo);
     std::fclose(f);
     return std::rename(tmp.c_str(), path.c_str()) == 0;
 }
