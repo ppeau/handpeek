@@ -91,18 +91,24 @@ std::string exe_dir() {
     return s.substr(0, s.rfind('/'));
 }
 
-// Make ~/.local/share/handpeek/holes/h_<hash>.spv for each of Valve's shaders handpeek replaces, if not there yet.
+// Make handpeek's variant of each of Valve's shaders it replaces, if not there yet:
+// ~/.local/share/handpeek/holes/v2/h_<hash>.spv (stream picture) or f_<hash>.spv (foveal inset). The compositor uses
+// the _ck ones when the colour camera accessory is not plugged in.
 // made: a variant was made now (the compositor needs a restart to use it). Returns false if any is missing.
 bool ensure_shaders(bool& made) {
     made = false;
     bool ok = true;
-    const char* stocks[] = {"/opt/steamvr/resources/shaders/vulkan/distort_ps_achromatic_se2.spv",
-                            "/opt/steamvr/resources/shaders/vulkan/fsharp_vr_se2_ps.spv"};
-    const std::string dir = home() + "/.local/share/handpeek/holes";
+    const char* const vk = "/opt/steamvr/resources/shaders/vulkan/";
+    const char* stocks[] = {"distort_ps_achromatic_se2.spv", "distort_ps_achromatic_se2_ck.spv", "fsharp_vr_se2_ps.spv",
+                            "fsharp_vr_se2_ck_ps.spv"};
+    const std::string dir = home() + "/.local/share/handpeek/holes/v2";
     mkdir((home() + "/.local/share/handpeek").c_str(), 0755);
+    mkdir((home() + "/.local/share/handpeek/holes").c_str(), 0755);
     mkdir(dir.c_str(), 0755);
     const std::string gen = exe_dir() + "/../share/handpeek/gen_holes_spv.py";
-    for (const char* stock : stocks) {
+    for (const char* stock_name : stocks) {
+        const std::string stock_path = std::string(vk) + stock_name;
+        const char* stock = stock_path.c_str();
         auto code = read_file(stock);
         if (code.empty()) {
             log("can't read %s", stock);
@@ -110,7 +116,8 @@ bool ensure_shaders(bool& made) {
             continue;
         }
         char name[64];
-        snprintf(name, sizeof name, "h_%016llx.spv", static_cast<unsigned long long>(fnv64(code)));
+        snprintf(name, sizeof name, "%s_%016llx.spv", strncmp(stock_name, "fsharp", 6) == 0 ? "f" : "h",
+                 static_cast<unsigned long long>(fnv64(code)));
         const std::string out = dir + "/" + name;
         struct stat st;
         if (stat(out.c_str(), &st) == 0) continue;
@@ -274,6 +281,10 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[i], "--verbose")) verbose = true;
         else if (!strcmp(argv[i], "--predict") && i + 1 < argc) predict_s = static_cast<float>(atof(argv[++i]));
         else if (!strcmp(argv[i], "--register")) return register_app() ? 0 : 1;
+        else if (!strcmp(argv[i], "--make-shaders")) {  // the installer runs this, so they are ready before the
+            bool made = false;                           // compositor next starts (it loads them when it starts)
+            return ensure_shaders(made) ? 0 : 1;
+        }
     }
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
@@ -418,7 +429,12 @@ int main(int argc, char** argv) {
             for (auto& hv : hands) st.hands += hv.have && now - hv.seen_ns < 300000000;
             st.tracker = packets_seen_ns && now - packets_seen_ns < 2000000000LL;
             st.compositor = compositor_ready();
-            if (st.hands != status.hands || st.tracker != status.tracker || st.compositor != status.compositor) panel_dirty = true;
+            vr::EVRSettingsError cse = vr::VRSettingsError_None;
+            const bool cam = vr::VRSettings()->GetBool("camera", "enableCamera", &cse);
+            st.camera = cse != vr::VRSettingsError_None || cam;  // unknown: don't warn
+            if (st.hands != status.hands || st.tracker != status.tracker || st.compositor != status.compositor ||
+                st.camera != status.camera)
+                panel_dirty = true;
             status = st;
         }
         if (panel_dirty && panel_ov != vr::k_ulOverlayHandleInvalid) {

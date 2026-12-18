@@ -13,6 +13,8 @@ them, and the rest of the view stays the game.
 
 - A Steam Frame (SteamOS), with SteamVR **streaming from a PC**. The holes only appear in the PC stream; games
   running on the headset itself are not covered.
+- The headset's camera turned on in SteamVR's settings (SteamVR lists it as "Arcturus Camera"): the holes show its
+  passthrough picture. handpeek's panel warns when it is off.
 - [UmeFrame](https://github.com/Minty245/UmeFrame)'s hand tracker (`fht-trackerd`) installed and running on the
   headset: handpeek reads the hands from it. Follow UmeFrame's install instructions.
 

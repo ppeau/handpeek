@@ -15,6 +15,7 @@ struct HoleStatus {
     int hands = 0;         // hands seen right now
     bool tracker = false;  // hand packets arriving
     bool compositor = false;  // handpeek's compositor layer is reading the holes
+    bool camera = true;       // SteamVR's camera (Arcturus Camera) is on: the passthrough in the holes needs it
 };
 
 class HolesPanel {
@@ -54,6 +55,7 @@ public:
         std::string line = std::string("HANDS: ") + (st.tracker ? std::to_string(st.hands) : std::string("WAITING")) +
                            "   COMPOSITOR: " + (st.compositor ? "OK" : "WAITING (PC STREAM)");
         c_.text(36, kH - 44, line, 3, dim);
+        if (!st.camera) c_.text(36, kH - 80, "CAMERA OFF: TURN IT ON IN STEAMVR SETTINGS", 3, off);
         return c_;
     }
 

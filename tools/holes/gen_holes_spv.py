@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Make handpeek's variant of vrcompositor's PC-stream shader (distort_ps_achromatic_se2).
+"""Make handpeek's variant of one of vrcompositor's shaders: the PC-stream picture (distort_ps_achromatic_se2,
+and its _ck variant used without the colour camera accessory) or the foveal inset (fsharp_vr_se2_ps, _ck_ps).
 
 The stock shader writes the streamed picture with alpha = 1. With the SteamVR setting
 camera/forceSceneAlphaBlending on, the compositor draws Valve's own camera passthrough
@@ -15,28 +16,50 @@ pushes each time the pipeline is bound:
 usage: gen_holes_spv.py <orig.spvasm> <out.spvasm>
 Assemble with: spirv-as --target-env vulkan1.1 out.spvasm -o out.spv && spirv-val --target-env vulkan1.1 out.spv
 """
+import re
 import sys
-
-# Known layouts of the stock shader: (final store, rgb*tint before the alpha=1 store, per-eye position in -1..1 (.zw),
-# output variable).
-LAYOUTS = [
-    # SteamOS 0.5.11 (build 20261201): distort_ps_achromatic_se2 (the stream picture, alpha 1 -> hole alpha)
-    dict(kind="stream", store="OpStore %349 %670", rgb="%598", pos="%343", out="%349"),
-    # SteamOS 0.5.11: fsharp_vr_se2_ps (the eye-tracked foveal inset, blended on top with its own alpha: that alpha
-    # is multiplied by the hole alpha so it doesn't paint the game back into the hole where you look)
-    dict(kind="fovea", store="OpStore %1264 %3658", alpha="%1352", rgba="%3656", pos="%3463", out="%1264"),
-]
 
 FUNC = "%4 = OpFunction %void None %3"
 EXT = '%1 = OpExtInstImport "GLSL.std.450"'
 
 
+def find_layout(asm):
+    """Find what the patch needs in the stock shader, by structure rather than by id, so it keeps working across
+    SteamVR updates that only renumber the shader, and on its _ck variants (no colour camera accessory)."""
+    ep = re.search(r'OpEntryPoint Fragment %\w+ "(\w+)"', asm)
+    if not ep:
+        sys.exit("gen_holes_spv: no fragment entry point")
+    kind = {"PS_DISTORT": "stream", "PS_main": "fovea"}.get(ep.group(1))
+    if not kind:
+        sys.exit("gen_holes_spv: unknown shader " + ep.group(1))
+
+    def var(location, storage, typ):
+        ids = [v for v in re.findall(r"OpDecorate (%\w+) Location {}\n".format(location), asm)
+               if re.search(r"^\s*{} = OpVariable %_ptr_{}_{} {}$".format(re.escape(v), storage, typ, storage), asm, re.M)]
+        if len(ids) != 1:
+            sys.exit("gen_holes_spv: {} variable at location {} not found".format(storage, location))
+        return ids[0]
+
+    out = var(0, "Output", "v4float")
+    stores = re.findall(r"^\s*OpStore {} (%\w+)$".format(re.escape(out)), asm, re.M)
+    if len(stores) != 1:
+        sys.exit("gen_holes_spv: expected one store to the output, found %d" % len(stores))
+    lay = dict(kind=kind, out=out, value=stores[0], store="OpStore {} {}".format(out, stores[0]))
+    if kind == "stream":
+        pin = var(1, "Input", "v4float")  # per-eye position in -1..1 in .zw, from distort_vs_achromatic_se2*
+        loads = re.findall(r"^\s*(%\w+) = OpLoad %v4float {}$".format(re.escape(pin)), asm, re.M)
+        if len(loads) != 1:
+            sys.exit("gen_holes_spv: expected one load of the position input, found %d" % len(loads))
+        lay["pos"] = loads[0]
+    return lay
+
+
 def main():
     src, out = sys.argv[1], sys.argv[2]
     asm = open(src).read()
-    lay = next((l for l in LAYOUTS if asm.count(l["store"]) == 1), None)
-    if not lay:
-        sys.exit("gen_holes_spv: unknown shader layout (SteamVR update?)")
+    lay = find_layout(asm)
+    if asm.count(lay["store"]) != 1:
+        sys.exit("gen_holes_spv: output store not unique")
     markers = [FUNC, EXT, "%int = OpTypeInt 32 1", "%uint = OpTypeInt 32 0", "%v2float = OpTypeVector %float 2",
                "%v3float = OpTypeVector %float 3"]
     if lay["kind"] == "stream":
@@ -67,6 +90,20 @@ def main():
         "%hp_pv4 = OpTypePointer PushConstant %v4float",
         "%hp_pc = OpVariable %hp_ppcs PushConstant",
     ]
+    if lay["kind"] == "fovea":
+        # Premultiplied output (rgb * alpha, alpha); handpeek's layer blends it with (DST_ALPHA, ONE_MINUS_SRC_ALPHA)
+        # and keeps the destination alpha, so nothing is painted where the stream pass left the hole (alpha 0).
+        code = [
+            "%hp_src_a = OpCompositeExtract %float {v} 3".format(v=lay["value"]),
+            "%hp_rgb = OpVectorShuffle %v3float {v} {v} 0 1 2".format(v=lay["value"]),
+            "%hp_pm = OpVectorTimesScalar %v3float %hp_rgb %hp_src_a",
+            "%hp_o0 = OpCompositeExtract %float %hp_pm 0",
+            "%hp_o1 = OpCompositeExtract %float %hp_pm 1",
+            "%hp_o2 = OpCompositeExtract %float %hp_pm 2",
+            "%hp_out = OpCompositeConstruct %v4float %hp_o0 %hp_o1 %hp_o2 %hp_src_a",
+            "OpStore {o} %hp_out".format(o=lay["out"]),
+        ]
+        return finish(asm, deco, types, code, lay, out)
     if "uv" in lay:
         code = ["%hp_uv = OpCopyObject %v2float {u}".format(u=lay["uv"])]
     else:
@@ -99,25 +136,16 @@ def main():
         "%hp_amin = OpExtInst %float %1 FMin %hp_aa %hp_ab",
         "%hp_a = OpExtInst %float %1 FMix %hp_f1 %hp_amin %hp_op",
     ]
-    if lay["kind"] == "fovea":
-        # Premultiplied output; handpeek's layer blends it with (DST_ALPHA, ONE_MINUS_SRC_ALPHA) and keeps the
-        # destination alpha, so nothing is painted where the stream pass left the hole (alpha 0).
-        code = [
-            "%hp_rgb = OpVectorShuffle %v3float {v} {v} 0 1 2".format(v=lay["rgba"]),
-            "%hp_pm = OpVectorTimesScalar %v3float %hp_rgb {a}".format(a=lay["alpha"]),
-            "%hp_o0 = OpCompositeExtract %float %hp_pm 0",
-            "%hp_o1 = OpCompositeExtract %float %hp_pm 1",
-            "%hp_o2 = OpCompositeExtract %float %hp_pm 2",
-            "%hp_out = OpCompositeConstruct %v4float %hp_o0 %hp_o1 %hp_o2 {a}".format(a=lay["alpha"]),
-            "OpStore {o} %hp_out".format(o=lay["out"]),
-        ]
-        return finish(asm, deco, types, code, lay, out)
+    # Stream picture: Valve's (rgb, alpha) times the hole alpha. Alpha is 1 with the colour camera; the _ck variant
+    # (no accessory) computes its own, which is kept outside the holes.
     code += [
-        "%hp_rgb = OpVectorTimesScalar %v3float {rgb} %hp_a".format(rgb=lay["rgb"]),
+        "%hp_vm = OpVectorTimesScalar %v4float {v} %hp_a".format(v=lay["value"]),
+        "%hp_rgb = OpVectorShuffle %v3float %hp_vm %hp_vm 0 1 2",
         "%hp_o0 = OpCompositeExtract %float %hp_rgb 0",
         "%hp_o1 = OpCompositeExtract %float %hp_rgb 1",
         "%hp_o2 = OpCompositeExtract %float %hp_rgb 2",
-        "%hp_out = OpCompositeConstruct %v4float %hp_o0 %hp_o1 %hp_o2 %hp_a",
+        "%hp_o3 = OpCompositeExtract %float %hp_vm 3",
+        "%hp_out = OpCompositeConstruct %v4float %hp_o0 %hp_o1 %hp_o2 %hp_o3",
         "OpStore {o} %hp_out".format(o=lay["out"]),
     ]
     finish(asm, deco, types, code, lay, out)

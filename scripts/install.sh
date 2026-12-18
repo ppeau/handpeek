@@ -105,6 +105,13 @@ if [ -f "$PREFIX/current/lib/libhandpeek_holes_layer.so" ]; then
 EOF
 fi
 
+# handpeek's variants of the compositor's shaders, made now from this headset's own files: the compositor picks them
+# up when it next starts.
+if [ -x "$PREFIX/current/bin/handpeek-holes" ]; then
+  "$PREFIX/current/bin/handpeek-holes" --make-shaders >/dev/null 2>&1 \
+    || say "warning: could not make the shader variants (SteamVR update?): the holes stay off"
+fi
+
 # "Handpeek" in the Frame's "Launch a program" menu (SteamOS desktop entry): the user starts it from there.
 mkdir -p "${HOME}/.local/share/applications"
 cat > "${HOME}/.local/share/applications/handpeek.desktop" <<EOF
@@ -127,4 +134,4 @@ fi
 ls -1dt "$PREFIX"/versions/* 2>/dev/null | tail -n +4 | xargs -r rm -rf
 
 say "installed $TAG -> $DEST"
-say "start it from the Steam menu: + > Launch a program > Handpeek"
+say "restart SteamVR once, then start Handpeek from the Steam menu: + > Launch a program > Handpeek"

@@ -36,9 +36,9 @@
 
 namespace {
 
-// Valve's shaders handpeek replaces: the PC stream picture, and the eye-tracked foveal inset drawn over it.
-const char* const kStockShaders[] = {"/opt/steamvr/resources/shaders/vulkan/distort_ps_achromatic_se2.spv",
-                                     "/opt/steamvr/resources/shaders/vulkan/fsharp_vr_se2_ps.spv"};
+// handpeek's variants of Valve's shaders, made by handpeek-holes, named after the fnv64 of Valve's shader:
+// h_<hash>.spv for the PC stream picture, f_<hash>.spv for the eye-tracked foveal inset drawn over it.
+const char* const kVariantDir = "/.local/share/handpeek/holes/v2/";
 
 FILE* g_log = nullptr;
 std::mutex g_log_m;
@@ -167,30 +167,34 @@ DeviceData* dev(void* k) {
     return it == g_dev.end() ? nullptr : it->second;
 }
 
-// ---- Valve's shaders and handpeek's variants (~/.local/share/handpeek/holes/h_<fnv64 of Valve's>.spv)
-std::unordered_map<uint64_t, std::vector<char>> g_variants;
-uint64_t g_fovea_hash = 0;  // fsharp_vr_se2_ps: its variant needs a different blend (see CreateGraphicsPipelines)
-std::once_flag g_load_once;
-void load_shaders() {
-    for (const char* stock_path : kStockShaders) {
-        auto stock = read_file(stock_path);
-        if (stock.empty()) {
-            LOG("can't read %s", stock_path);
-            continue;
-        }
-        const uint64_t h = fnv64(stock.data(), stock.size());
+// ---- Valve's shaders and handpeek's variants: looked up by the hash of each shader the compositor creates, so any
+// of Valve's shaders that has a variant is replaced (with or without the colour camera accessory, the compositor
+// uses different ones).
+struct Variant {
+    bool found = false;
+    bool fovea = false;  // needs a different blend (see CreateGraphicsPipelines)
+    std::vector<char> code;
+};
+std::mutex g_var_m;
+std::unordered_map<uint64_t, Variant> g_variants;  // also remembers shaders with no variant
+bool valid_spirv(const std::vector<char>& p) {
+    return p.size() >= 20 && p.size() % 4 == 0 && *reinterpret_cast<const uint32_t*>(p.data()) == 0x07230203;
+}
+const Variant& variant_of(uint64_t h) {
+    std::lock_guard<std::mutex> l(g_var_m);
+    auto it = g_variants.find(h);
+    if (it != g_variants.end()) return it->second;
+    Variant v;
+    for (const char* prefix : {"h_", "f_"}) {
         char name[64];
-        snprintf(name, sizeof name, "h_%016llx.spv", static_cast<unsigned long long>(h));
-        const std::string path = home() + "/.local/share/handpeek/holes/" + name;
-        auto p = read_file(path);
-        if (p.size() < 20 || p.size() % 4 || *reinterpret_cast<const uint32_t*>(p.data()) != 0x07230203) {
-            LOG("no handpeek variant of %s (%s): left as Valve's", stock_path, path.c_str());
-            continue;
-        }
-        LOG("handpeek variant of %s ready (%zu bytes)", stock_path, p.size());
-        if (strstr(stock_path, "fsharp")) g_fovea_hash = h;
-        g_variants[h] = std::move(p);
+        snprintf(name, sizeof name, "%s%016llx.spv", prefix, static_cast<unsigned long long>(h));
+        auto p = read_file(home() + kVariantDir + name);
+        if (!valid_spirv(p)) continue;
+        v.found = true, v.fovea = prefix[0] == 'f', v.code = std::move(p);
+        LOG("handpeek variant %s ready (%zu bytes)", name, v.code.size());
+        break;
     }
+    return g_variants.emplace(h, std::move(v)).first->second;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShaderModuleCreateInfo* ci,
@@ -198,13 +202,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShade
     DeviceData* d = dev(key(device));
     VkResult r = d->CreateShaderModule(device, ci, a, out);
     if (r != VK_SUCCESS) return r;
-    std::call_once(g_load_once, load_shaders);
-    const uint64_t hash = fnv64(ci->pCode, ci->codeSize);
-    auto var = g_variants.find(hash);
-    if (var == g_variants.end()) return r;
+    const Variant& var = variant_of(fnv64(ci->pCode, ci->codeSize));
+    if (!var.found) return r;
     VkShaderModuleCreateInfo pci = *ci;
-    pci.pCode = reinterpret_cast<const uint32_t*>(var->second.data());
-    pci.codeSize = var->second.size();
+    pci.pCode = reinterpret_cast<const uint32_t*>(var.code.data());
+    pci.codeSize = var.code.size();
     VkShaderModule pm = VK_NULL_HANDLE;
     if (d->CreateShaderModule(device, &pci, a, &pm) != VK_SUCCESS) {
         LOG("driver refused handpeek's shader: holes off");
@@ -212,7 +214,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device, const VkShade
     }
     std::lock_guard<std::mutex> l(d->m);
     d->patched[*out] = pm;
-    if (hash == g_fovea_hash) d->fovea.insert(pm);
+    if (var.fovea) d->fovea.insert(pm);
     LOG("shader module %p: handpeek variant %p", (void*)*out, (void*)pm);
     return r;
 }
