@@ -11,7 +11,8 @@
 namespace handpeek {
 
 enum class HoleAction { None, Toggle, SizeDown, SizeUp, FeatherDown, FeatherUp, InDown, InUp, UpDown, UpUp, DepthDown,
-                        DepthUp, OpacityDown, OpacityUp, ShowDown, ShowUp, HoldDown, HoldUp, HandsLeft, HandsBoth, HandsRight, Quit };
+                        DepthUp, OpacityDown, OpacityUp, ShowDown, ShowUp, HoldDown, HoldUp, HandsLeft, HandsBoth, HandsRight, Quit,
+                        PcStart, PcRestart, PcPair, PcSetup };
 
 struct HoleStatus {
     int hands = 0;         // hands seen right now
@@ -21,14 +22,21 @@ struct HoleStatus {
     bool camera = true;       // SteamVR's camera (Arcturus Camera) is on: the passthrough in the holes needs it
 };
 
+// SteamVR on the PC through vrboot (vrboot_link.h), for the card under Quit.
+struct PcCard {
+    bool installed = false, setting_up = false;
+    std::string state;      // running, stopped, starting, stopping, not_paired, unreachable, ""
+    int restart_armed = 0;  // seconds left to confirm Restart (0: not armed)
+};
+
 class HolesPanel {
 public:
-    static constexpr int kW = 900, kH = 1290;
+    static constexpr int kW = 900, kH = 1430;
 
     // inward: how far each eye's hole is moved toward the nose (thousandths of the picture);
     // up: how far the holes are moved up (thousandths of the picture).
     // depth: % of the real eye spacing used to place each eye's hole.
-    const Canvas& draw(const Settings& s, int inward, int up, int depth, const HoleStatus& st) {
+    const Canvas& draw(const Settings& s, int inward, int up, int depth, const HoleStatus& st, const PcCard& pc) {
         hits_.clear();
         const UiFonts& f = UiFonts::get();
         c_.fill(0, 0, kW, kH, kBg);
@@ -103,12 +111,14 @@ public:
         hits_.push_back({static_cast<int>(m), static_cast<int>(qy), static_cast<int>(kW - 2 * m), static_cast<int>(qh),
                          HoleAction::Quit});
 
+        pc_card(m, qy + qh + 16, kW - 2 * m, 124, pc, st.link == 0);
+
         // what is wrong, if anything (most important first)
         const char* warn = st.link == 2  ? "Not connected to SteamVR on the PC"
                            : !st.camera  ? "Camera off: turn it on in SteamVR settings"
                            : !st.tracker ? "Hand tracker not running"
                                          : nullptr;
-        if (warn) f.regular.draw(c_, m, qy + qh + 52, warn, 28, red);
+        if (warn) f.regular.draw(c_, m, qy + qh + 16 + 124 + 52, warn, 28, red);
         return c_;
     }
 
@@ -127,6 +137,45 @@ private:
         int x, y, w, h;
         HoleAction a;
     };
+
+    // SteamVR on the PC: start or restart it from here through vrboot, or set vrboot up.
+    void pc_card(float x, float y, float w, float h, const PcCard& pc, bool streaming) {
+        const UiFonts& f = UiFonts::get();
+        const Rgba green{52, 199, 89, 255}, amber{229, 179, 59, 255}, red{255, 107, 107, 255};
+        paint::rrect(c_, x, y, w, h, 20, kCard);
+        std::string title, sub, label;
+        Rgba fill = kAccent;
+        HoleAction a = HoleAction::None;
+        if (pc.setting_up) {
+            title = "Setting up vrboot…", sub = "Its panel appears in the dashboard";
+        } else if (!pc.installed) {
+            title = "SteamVR on the PC", sub = "Start or restart it from here with vrboot", label = "Set up", a = HoleAction::PcSetup;
+        } else if (pc.state == "running") {
+            title = streaming ? "SteamVR on the PC: running" : "SteamVR running, not linked";
+            sub = "Restart it if the PC stream doesn't come back";
+            label = pc.restart_armed ? "Again (" + std::to_string(pc.restart_armed) + ")" : "Restart";
+            fill = pc.restart_armed ? amber : kAccent, a = HoleAction::PcRestart;
+        } else if (pc.state == "stopped") {
+            title = "SteamVR on the PC: stopped", sub = "Start it from here", label = "Start", fill = green, a = HoleAction::PcStart;
+        } else if (pc.state == "starting" || pc.state == "stopping") {
+            title = "SteamVR on the PC: " + pc.state + "…", sub = "This takes up to a minute";
+        } else if (pc.state == "unreachable") {
+            title = "PC not reachable", sub = "Is vrboot running on the PC?";
+        } else {
+            title = "Pair with your PC", sub = "Get vrboot on the PC: github.com/ppeau/vrboot", label = "Pair", a = HoleAction::PcPair;
+        }
+        const Rgba dot = pc.state == "running" ? (streaming ? green : amber) : pc.state == "stopped" || pc.state == "unreachable" ? red
+                                                                                                                                  : kMuted;
+        paint::circle(c_, x + 34, y + 46, 9, pc.installed && !pc.setting_up ? dot : kMuted);
+        f.bold.draw(c_, x + 56, y + 56, title, 29, kWhite);
+        f.regular.draw(c_, x + 56, y + 98, sub, 24, kMuted);
+        if (a == HoleAction::None) return;
+        const float bw = 190, bh = 76, bx = x + w - bw - 22, by = y + (h - bh) / 2;
+        paint::rrect(c_, bx, by, bw, bh, bh / 2, fill);
+        const float lw = f.bold.width(label, 30);
+        f.bold.draw(c_, bx + (bw - lw) / 2, by + bh / 2 + f.bold.cap_height(30) / 2, label, 30, kWhite);
+        hits_.push_back({static_cast<int>(bx) - 10, static_cast<int>(by) - 10, static_cast<int>(bw) + 20, static_cast<int>(bh) + 20, a});
+    }
 
     // A rounded status chip at (x, y) (top left); returns where the next one goes.
     float chip(float x, float y, const std::string& label, Rgba dot, Rgba text) {

@@ -34,6 +34,7 @@
 #include "fht/protocol.h"
 #include "holes/hand_stats.h"
 #include "holes/holes_panel.h"
+#include "holes/vrboot_link.h"
 #include "holes/holes_shm.h"
 #include "holes/shaders.h"
 #include "tracker/tracker_link.h"
@@ -396,6 +397,11 @@ int main(int argc, char** argv) {
     }
     handpeek::HolesPanel panel;
     handpeek::HoleStatus status;
+    handpeek::VrbootLink vrboot;  // SteamVR on the PC, through vrboot when it is installed
+    vrboot.start();
+    handpeek::VrbootLink::Status pc_status;
+    int64_t restart_armed_until = 0;
+    int restart_left_shown = 0;
     bool panel_dirty = true, panel_drawn = false;
     int64_t last_status = 0;
     const int64_t started_ns = mono_ns();
@@ -473,9 +479,17 @@ int main(int argc, char** argv) {
                 case A::DepthDown: tune.depth = std::max(0, tune.depth - 25), tune_changed = true; break;
                 case A::DepthUp: tune.depth = std::min(1000, tune.depth + 25), tune_changed = true; break;
                 case A::Quit: g_stop = true; break;
+                case A::PcStart: vrboot.request("start"); break;
+                case A::PcRestart:  // two taps within 5 s
+                    if (restart_armed_until > now) vrboot.request("restart"), restart_armed_until = 0;
+                    else restart_armed_until = now + 5000000000LL;
+                    break;
+                case A::PcSetup: vrboot.request("setup"); break;
+                case A::PcPair: ov->ShowDashboard("vrboot.panel"); break;  // vrboot's own panel has the code keypad
                 case A::None: break;
             }
-            if (a == A::None || a == A::Quit) continue;
+            if (a == A::PcStart || a == A::PcRestart || a == A::PcSetup || a == A::PcPair) panel_dirty = true;
+            if (a == A::None || a == A::Quit || a == A::PcStart || a == A::PcRestart || a == A::PcSetup || a == A::PcPair) continue;
             if (tune_changed) {
                 save_tuning(tune_path, tune);
                 tune_mtime = handpeek::file_mtime_ns(tune_path);
@@ -525,10 +539,22 @@ int main(int argc, char** argv) {
                 panel_dirty = true;
             status = st;
         }
+        vrboot.set_visible(ov->IsDashboardVisible());
+        if (vrboot.changed.exchange(false)) {
+            const handpeek::VrbootLink::Status ps = vrboot.status();
+            if (ps != pc_status) pc_status = ps, panel_dirty = true;
+        }
+        {
+            const int left = restart_armed_until > now ? static_cast<int>((restart_armed_until - now + 999999999LL) / 1000000000LL) : 0;
+            if (left != restart_left_shown) restart_left_shown = left, panel_dirty = true;
+        }
         // Redraw the panel only while the dashboard is open (or once at start): a repaint and upload costs tens of ms.
         if (panel_dirty && panel_ov != vr::k_ulOverlayHandleInvalid && (!panel_drawn || ov->IsDashboardVisible())) {
             panel_drawn = true;
-            const handpeek::Canvas& c = panel.draw(set, tune.inward, tune.up, tune.depth, status);
+            handpeek::PcCard pc;
+            pc.installed = pc_status.installed, pc.setting_up = pc_status.setting_up, pc.state = pc_status.state;
+            pc.restart_armed = restart_left_shown;
+            const handpeek::Canvas& c = panel.draw(set, tune.inward, tune.up, tune.depth, status, pc);
             vk.upload(panel_tex, c.data(), handpeek::HolesPanel::kW, handpeek::HolesPanel::kH, ov, panel_ov);
             panel_dirty = false;
         }
@@ -742,6 +768,7 @@ int main(int argc, char** argv) {
         ov->DestroyOverlay(panel_ov);
     }
     tracker.stop();
+    vrboot.stop();
     vr::VR_Shutdown();
     if (have_vk) vk.destroy();
     log("stopped");
