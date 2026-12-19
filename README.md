@@ -59,6 +59,7 @@ SteamOS or SteamVR is modified). **Restart SteamVR once** after the first instal
    - **Depth** — how strongly the holes follow your hands in depth
    - **Opacity** — how much of the passthrough shows in the hole
    - **Show after** — how long a hand must be seen before its hole opens (filters out false detections)
+   - **Hold when lost** — how long a hole stays where a hand was when the tracker loses it
    - **Quit Handpeek** — stops it; the holes close.
 
 Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
@@ -74,6 +75,9 @@ Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
 - The variants are generated **on the headset, from its own shader files**, when handpeek starts
   (`tools/holes/gen_holes_spv.py`, with SteamOS's `spirv-dis`/`spirv-as`). No SteamVR file is shipped.
 - `handpeek-holes` reads the hands from UmeFrame's tracker, projects each one into each eye, and feeds the layer.
+- False hands: a hole opens only on a hand the tracker's own "is this a hand?" check scores high, or that is found
+  again where a hand just was, or that rests still. Lamps, window light or reflections that the tracker keeps
+  taking for a hand are learned while you play (no setup): in that direction, only a high check opens a hole.
 
 **After a SteamOS / SteamVR update** the compositor's shaders may change. If handpeek does not recognise them,
 the layer leaves them untouched: you get the normal picture, without holes, until handpeek is updated.
@@ -95,6 +99,8 @@ the layer leaves them untouched: you get the normal picture, without holes, unti
 
 ## Development
 
+- Troubleshooting: `handpeek-capture OUT.mp4 [FPS] [SECONDS]` records what the headset shows (off when not
+  recording), and `handpeek-holes --record FILE` records the tracker's packets with the head pose, to replay offline.
 - Build for the Frame: `scripts/build-arm64.sh` (x86_64 Linux / WSL; needs
   `cmake ninja-build g++-aarch64-linux-gnu`).
 - Build, copy and install on the headset in one step from Windows:
