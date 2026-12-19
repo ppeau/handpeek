@@ -20,7 +20,7 @@ void ignore(OrtStatus* s) {
 OrtEnv* env() {
     static OrtEnv* e = nullptr;
     static std::once_flag once;
-    std::call_once(once, [] { ignore(api()->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "fht", &e)); });
+    std::call_once(once, [] { ignore(api()->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "handpeek-tracker", &e)); });
     return e;
 }
 

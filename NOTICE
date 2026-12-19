@@ -27,8 +27,9 @@ steam-frame-chroma-key — https://github.com/spyjacob/steam-frame-chroma-key
   SOFTWARE.
 
 UmeFrame — https://github.com/Minty245/UmeFrame
-  Used as: third_party/umeframe (vendored, see third_party/UMEFRAME_VENDORED.md); its hand packet format and JSON
-  reader are compiled into handpeek-holes. Its own third-party parts keep their licences
+  Used as: third_party/umeframe (vendored, see third_party/UMEFRAME_VENDORED.md); handpeek-tracker and
+  libhandpeek_camtap.so are built from it, and its hand packet format and JSON reader are compiled into
+  handpeek-holes. Its own third-party parts keep their licences
   (third_party/umeframe/third_party/*).
   Modified by handpeek: the copy in third_party/umeframe has changes to the tracker (not-a-hand vote against
   MediaPipe's joints, contrast-equalised presence check, recording and search options), listed in
@@ -122,3 +123,18 @@ stb_truetype — https://github.com/nothings/stb
 
 handpeek does not include or redistribute any file of SteamVR or SteamOS. The shader variants are generated on
 each headset, from that headset's own files, when handpeek-holes starts.
+
+UmeTrack models — https://github.com/facebookresearch/UmeTrack
+  Copyright (c) Meta Platforms, Inc. and affiliates. Licensed under CC BY-NC 4.0
+  (https://creativecommons.org/licenses/by-nc/4.0/; full text in share/handpeek/tracker/models/umetrack/LICENSE).
+  Shipped in share/handpeek/tracker/models/umetrack (repo: assets/tracker/models/umetrack). Changed: exported to
+  ONNX, split into an image backbone (converted to ncnn, quantised to 8 bits) and the rest, sizing network quantised
+  to 8 bits. Non-commercial use only.
+
+MediaPipe hand models — https://github.com/google-ai-edge/mediapipe
+  Copyright Google LLC. Apache License 2.0 (full text in share/handpeek/tracker/models/mediapipe/LICENSE).
+  Converted to ncnn by UmeFrame.
+
+ONNX Runtime (MIT, Copyright Microsoft Corporation) and ncnn (BSD 3-Clause, Copyright Tencent) are built into
+handpeek-tracker; their licences ship as share/doc/handpeek/LICENSE.onnxruntime (with
+ThirdPartyNotices.onnxruntime.txt) and LICENSE.ncnn.

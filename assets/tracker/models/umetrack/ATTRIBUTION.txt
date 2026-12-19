@@ -1,0 +1,5 @@
+These hand tracking models are derived from UmeTrack by Meta Platforms, Inc.
+(https://github.com/facebookresearch/UmeTrack, commit e263ec0), licensed under CC BY-NC 4.0 (LICENSE, this folder;
+https://creativecommons.org/licenses/by-nc/4.0/).
+Changes: the pretrained weights were exported to ONNX, split into an image backbone (converted to ncnn and quantised
+to 8 bits) and the rest (ONNX), and the sizing network quantised to 8 bits. Non-commercial use only.

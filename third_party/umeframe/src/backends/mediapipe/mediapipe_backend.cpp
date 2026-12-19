@@ -135,7 +135,7 @@ public:
         std::string finder = cfg.get_string("mediapipe_hand_finder", "auto");  // auto (both) | meta | palm
         bool use_meta = finder != "palm" && access(meta_path.c_str(), R_OK) == 0;
         if (finder == "meta" && !use_meta)
-            std::fprintf(stderr, "fht-trackerd: mediapipe: mediapipe_hand_finder = meta but %s isn't there; using the palm detector\n",
+            std::fprintf(stderr, "handpeek-tracker: mediapipe: mediapipe_hand_finder = meta but %s isn't there; using the palm detector\n",
                          meta_path.c_str());
         min_meta_ = static_cast<float>(cfg.get_double("mediapipe_meta_detector_min_score", 0.6));  // Meta's own cut
         // All searching cameras in one pass of Meta's detector (it has 4 camera slots; a pass costs the same with one
@@ -149,7 +149,7 @@ public:
         false_find_s_ = cfg.get_double("mediapipe_false_find_s", 0.0);
         if (cfg.has("mediapipe_false_find_memory_s") && !cfg.has("mediapipe_false_find_s") &&
             cfg.get_double("mediapipe_false_find_memory_s", 0) > 0)
-            std::fprintf(stderr, "fht-trackerd: mediapipe: mediapipe_false_find_memory_s is no longer used (the "
+            std::fprintf(stderr, "handpeek-tracker: mediapipe: mediapipe_false_find_memory_s is no longer used (the "
                                  "false-find memory is off by default; mediapipe_false_find_s turns it on)\n");
         int meta_cams = 0;
         // Its per-camera convolutions in ncnn like the tracking network's (umetrack_backbone, split_net.h).
@@ -171,7 +171,7 @@ public:
                 return false;
             }
             if (!logged_engine) {
-                std::fprintf(stderr, "fht-trackerd: mediapipe: palm detector and landmarks in %s\n",
+                std::fprintf(stderr, "handpeek-tracker: mediapipe: palm detector and landmarks in %s\n",
                              cam->models.engine_note().c_str());
                 logged_engine = true;
             }
@@ -181,7 +181,7 @@ public:
                     cam->feed = MetaDetector::feed_for(c.name);
                     ++meta_cams;
                 } else {
-                    std::fprintf(stderr, "fht-trackerd: mediapipe: Meta's hand detector didn't load (%s); %s uses the palm detector\n",
+                    std::fprintf(stderr, "handpeek-tracker: mediapipe: the hand detector didn't load (%s); %s uses the palm detector\n",
                                  e.c_str(), c.name.c_str());
                 }
             }
@@ -196,7 +196,7 @@ public:
         // hands (no landmark check here), as in Meta's own runtime; its hand-existence score is the check.
         meta_direct_ = meta_cams && cfg.get_bool("mediapipe_meta_direct", false);
         meta_only_ = meta_cams && (finder == "meta" || meta_direct_);
-        std::fprintf(stderr, "fht-trackerd: mediapipe: new hands found by %s%s%s\n",
+        std::fprintf(stderr, "handpeek-tracker: mediapipe: new hands found by %s%s%s\n",
                      !meta_cams ? "the MediaPipe palm detector"
                      : meta_direct_ ? "Meta's hand detector (DET_V81), straight to Meta's tracking model"
                      : meta_only_ ? "Meta's hand detector (DET_V81) only"
@@ -230,7 +230,7 @@ public:
             }
             if (idle != idle_logged_) {
                 idle_logged_ = idle;
-                if (idle) std::fprintf(stderr, "fht-trackerd: mediapipe: no hands for %.0f s: searching every %.0f ms (idle)\n",
+                if (idle) std::fprintf(stderr, "handpeek-tracker: mediapipe: no hands for %.0f s: searching every %.0f ms (idle)\n",
                                        idle_after_s_, idle_search_ms_);
             }
             if (pace > 0) {
@@ -573,7 +573,7 @@ private:
                               h.joints[0].x, h.joints[0].y, h.joints[0].z);
                 hands += b;
             }
-            std::printf("fht-trackerd: mediapipe:%s |%s\n", line.c_str(), hands.empty() ? " no hands" : hands.c_str());
+            std::printf("handpeek-tracker: mediapipe:%s |%s\n", line.c_str(), hands.empty() ? " no hands" : hands.c_str());
             std::fflush(stdout);
             last_log_ = now;
         }

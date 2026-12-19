@@ -116,7 +116,7 @@ void MicroGestures::run() {
     total_ms += last_ms;
     ++runs;
     if (!ok || gp.data.size() < static_cast<size_t>(n * kGestures)) {
-        std::fprintf(stderr, "fht-trackerd: microgestures: %s\n", err.c_str());
+        std::fprintf(stderr, "handpeek-tracker: microgestures: %s\n", err.c_str());
         return;
     }
     for (int i = 0; i < n; ++i) {

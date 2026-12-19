@@ -53,7 +53,7 @@ void log(const char* fmt, ...) {
     va_start(ap, fmt);
     std::vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    std::fprintf(stdout, "fht-trackerd: %s\n", buf);
+    std::fprintf(stdout, "handpeek-tracker: %s\n", buf);
     std::fflush(stdout);
 }
 
@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--backend") && i + 1 < argc) backend_override = argv[++i];
         else if (!std::strcmp(argv[i], "--seconds") && i + 1 < argc) run_seconds = std::atof(argv[++i]);
         else {
-            std::fprintf(stderr, "usage: fht-trackerd [--config file] [--backend name] [--seconds N]\n");
+            std::fprintf(stderr, "usage: handpeek-tracker [--config file] [--backend name] [--seconds N]\n");
             return 2;
         }
     }
@@ -239,7 +239,7 @@ int main(int argc, char** argv) {
         log("can't listen for camera frames: %s (is fht_camtap_dump running?)", err.c_str());
         return 1;
     }
-    log("backend %s, waiting for XRService (camtap must be on: frame_install.sh camtap-on)", backend->name().c_str());
+    log("backend %s, waiting for XRService (the camera library loads with SteamVR: restart SteamVR once after installing)", backend->name().c_str());
 
     // ---- Camera mapping (node -> rig index), refreshed when an unknown node shows up.
     bool clock_logged = false;
@@ -429,8 +429,8 @@ int main(int argc, char** argv) {
                     std::unique_ptr<Backend> nb = next.empty() ? nullptr : make_backend(next);
                     if (!nb) break;
                     std::string model = bcfg.get_string("umetrack_model", "");
-                    log("%s didn't start (%s); falling back to %s", model.rfind("meta", 0) == 0 ? "Meta's models"
-                        : backend->name().c_str(), e.c_str(), next == "umetrack" ? "UmeTrack" : "MediaPipe alone");
+                    log("%s didn't start (%s); falling back to %s", model.rfind("meta", 0) == 0 ? "the int8 models"
+                        : backend->name().c_str(), e.c_str(), next == "umetrack" ? "3D hand tracking" : "2D hand tracking");
                     if (next == "umetrack") fell_back_from_meta = true;
                     backend_choice = next;
                     backend = std::move(nb);
@@ -619,7 +619,7 @@ int main(int argc, char** argv) {
             }
             for (int k = 0; k < 2; ++k)
                 for (const char* n : proc[k].notes)
-                    std::fprintf(stderr, "fht-trackerd: input: %s hand, %s\n", k ? "right" : "left", n);
+                    std::fprintf(stderr, "handpeek-tracker: input: %s hand, %s\n", k ? "right" : "left", n);
             to_room(p);
             {  // pass on which hands hold a controller (the Frame's driver sees the controllers; the PC can't)
                 uint8_t held = head_feed.controller_held() & 3;
@@ -959,7 +959,7 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < kRestartKeys; ++i)
                     if (std::string v = cfg.get_string(restart_keys[i], ""); v != restart_vals[i]) {
                         restart_vals[i] = v;
-                        log("%s changed: it takes effect when the tracker restarts (systemctl --user restart fht-trackerd)",
+                        log("%s changed: it takes effect when the tracker restarts (restart handpeek)",
                             restart_keys[i]);
                     }
                 if (int c = cfg.get_int("fast_hands_max_rate", 0); c != fast_cap) {
@@ -1105,7 +1105,7 @@ int main(int argc, char** argv) {
                 std::string clk = got ? " (" + head_feed.clock_note() + ")" : "";
                 if (held) clk += "; " + std::to_string(held) + " frames used the last pose";
                 log("head poses from SteamVR: %.0f/s%s; %s", got / secs, clk.c_str(),
-                    got == 0 ? "none arriving (is the updated fht driver loaded? restart SteamVR): tracking relative to the headset" :
+                    got == 0 ? "none arriving (headset asleep, or handpeek not running): tracking relative to the headset" :
                     hits + misses == 0 ? "no frames" :
                     misses == 0 ? "tracking in room space" :
                     hits == 0 ? "none matched the camera frames: tracking relative to the headset" :

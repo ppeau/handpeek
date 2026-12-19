@@ -36,7 +36,7 @@ std::string resolve_backend(const std::string& choice, Config& cfg, std::string&
     if (c == "umetrack") {
         if (model != "int8_fine" && model != "float") cfg.set("umetrack_model", "int8");
         if (!cfg.has("mediapipe_hand_finder")) cfg.set("mediapipe_hand_finder", "palm");
-        if (note.empty()) note = "UmeTrack, hands found by MediaPipe";
+        if (note.empty()) note = "3D hand tracking, hands found by the palm detector";
         return "umetrack";
     }
     return c;

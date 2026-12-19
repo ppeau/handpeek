@@ -1,7 +1,8 @@
 // handpeek-holes: tells handpeek's compositor layer where the hands are, so Valve's own passthrough shows through a
 // hole around each hand in the PC stream.
 //
-// Hands: UmeFrame's tracker (fht-trackerd) on 127.0.0.1:27870. Head and eyes: SteamVR. Each loop it projects each
+// Hands: handpeek's tracker (handpeek-tracker, started and stopped with this program) on 127.0.0.1:27880; it gets
+// the head pose from here (127.0.0.1:27881) to place the hands in the room. Head and eyes: SteamVR. Each loop it projects each
 // palm into each eye's picture and writes an ellipse (uv centre, 1/radius) to /run/user/<uid>/handpeek-holes.
 // At start it also makes handpeek's variant of the compositor's stream shader for the installed SteamVR (needs
 // spirv-dis/spirv-as from SteamOS and python3), and turns on SteamVR's camera/forceSceneAlphaBlending.
@@ -27,6 +28,7 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fht/protocol.h"
@@ -40,6 +42,7 @@
 namespace {
 
 std::atomic<bool> g_stop{false};
+bool g_verbose = false;
 void on_signal(int) { g_stop = true; }
 
 void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -137,6 +140,73 @@ bool ensure_shaders(bool& made) {
         made = true;
     }
     return ok;
+}
+
+// handpeek's own ports (handpeek-tracker's config says the same): apart from any other hand tracker on the headset.
+constexpr uint16_t kHandsPort = 27880, kHeadPort = 27881;
+
+// The tracker places the hands in the room with the head pose at each camera frame's time: sent here every 5 ms,
+// with the time it was read (it keeps the last second and interpolates).
+void send_head_poses() {
+    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (s < 0) return;
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(kHeadPort);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int sent = 0, tries = 0;
+    int64_t since = mono_ns();
+    while (!g_stop) {
+        vr::TrackedDevicePose_t hp{};
+        vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0.0f, &hp, 1);
+        fht::wire::HeadPose h{};
+        h.magic = fht::wire::kHeadMagic;
+        h.version = 2;
+        h.size = sizeof h;
+        h.timestamp_ns = mono_ns();
+        h.valid = hp.bPoseIsValid ? 1 : 0;
+        const auto& m = hp.mDeviceToAbsoluteTracking.m;
+        h.pose.px = m[0][3], h.pose.py = m[1][3], h.pose.pz = m[2][3];
+        // rotation matrix -> quaternion
+        const float tr = m[0][0] + m[1][1] + m[2][2];
+        float w, x, y, z;
+        if (tr > 0) {
+            const float k = 0.5f / std::sqrt(tr + 1.0f);
+            w = 0.25f / k, x = (m[2][1] - m[1][2]) * k, y = (m[0][2] - m[2][0]) * k, z = (m[1][0] - m[0][1]) * k;
+        } else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) {
+            const float k = 2.0f * std::sqrt(1.0f + m[0][0] - m[1][1] - m[2][2]);
+            w = (m[2][1] - m[1][2]) / k, x = 0.25f * k, y = (m[0][1] + m[1][0]) / k, z = (m[0][2] + m[2][0]) / k;
+        } else if (m[1][1] > m[2][2]) {
+            const float k = 2.0f * std::sqrt(1.0f + m[1][1] - m[0][0] - m[2][2]);
+            w = (m[0][2] - m[2][0]) / k, x = (m[0][1] + m[1][0]) / k, y = 0.25f * k, z = (m[1][2] + m[2][1]) / k;
+        } else {
+            const float k = 2.0f * std::sqrt(1.0f + m[2][2] - m[0][0] - m[1][1]);
+            w = (m[1][0] - m[0][1]) / k, x = (m[0][2] + m[2][0]) / k, y = (m[1][2] + m[2][1]) / k, z = 0.25f * k;
+        }
+        h.pose.qw = w, h.pose.qx = x, h.pose.qy = y, h.pose.qz = z;
+        if (h.valid) sendto(s, &h, sizeof h, 0, reinterpret_cast<sockaddr*>(&a), sizeof a), ++sent;
+        ++tries;
+        if (g_verbose && h.timestamp_ns - since >= 10000000000LL) {
+            log("head poses to the tracker: %d of %d valid in 10 s", sent, tries);
+            sent = tries = 0, since = h.timestamp_ns;
+        }
+        usleep(5000);
+    }
+    close(s);
+}
+
+// The tracker runs only while handpeek does (it uses the cameras and a few cores). Another hand tracker on the same
+// cameras (an earlier install of the one handpeek's is built from) is paused meanwhile and started again after.
+bool g_paused_other = false;
+void start_tracker() {
+    g_paused_other = system("systemctl --user --quiet is-active fht-trackerd.service 2>/dev/null") == 0;
+    if (g_paused_other && system("systemctl --user stop fht-trackerd.service >/dev/null 2>&1") != 0) {}
+    if (system("systemctl --user start handpeek-tracker.service >/dev/null 2>&1") != 0)
+        log("can't start handpeek-tracker.service (reinstall handpeek)");
+}
+void stop_tracker() {
+    if (system("systemctl --user stop handpeek-tracker.service >/dev/null 2>&1") != 0) {}
+    if (g_paused_other && system("systemctl --user start fht-trackerd.service >/dev/null 2>&1") != 0) {}
 }
 
 int open_udp(uint16_t port) {
@@ -284,7 +354,6 @@ constexpr float kMaxJitterM = 0.005f;  // recent fingertip jitter (wrist frame) 
 
 // One line per run of a hand that ended, with what could tell false finds from real hands (with --verbose only:
 // it is diagnostics, and journald would get a line every time a hand leaves the view).
-bool g_verbose = false;
 void end_run(Hand& hv) {
     if (!hv.have || !hv.run_ns) return;
     const std::string line = hv.stats.finish(hv.confirmed, g_spots);  // also records the spot, so always run it
@@ -416,8 +485,10 @@ int main(int argc, char** argv) {
     if (shm == MAP_FAILED) return 1;
     shm->magic = handpeek::kHolesMagic;
 
-    int udp = open_udp(fht::wire::kDefaultPort);
-    if (udp < 0) log("can't listen for hands on 127.0.0.1:%d: another program has it", fht::wire::kDefaultPort);
+    int udp = open_udp(kHandsPort);
+    if (udp < 0) log("can't listen for hands on 127.0.0.1:%d: another program has it", kHandsPort);
+    start_tracker();
+    std::thread head_thread(send_head_poses);
 
     const std::string conf = handpeek::config_path();
     handpeek::Settings set;
@@ -797,6 +868,9 @@ int main(int argc, char** argv) {
         usleep(150000);
         ov->DestroyOverlay(panel_ov);
     }
+    g_stop = true;
+    head_thread.join();
+    stop_tracker();
     vr::VR_Shutdown();
     if (have_vk) vk.destroy();
     log("stopped");

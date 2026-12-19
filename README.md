@@ -11,7 +11,7 @@ them, and the rest of the view stays the game.
 
 > [!WARNING]
 > **Steam Frame only.** handpeek works inside the Steam Frame's own SteamVR compositor (SteamOS on the headset),
-> uses the Frame's camera passthrough, and reads hands from a tracker made for the Frame's cameras. It does not
+> uses the Frame's camera passthrough, and tracks your hands with the Frame's own cameras. It does not
 > work on any other headset (Quest, Index, Vive, Pimax...).
 
 > [!IMPORTANT]
@@ -28,8 +28,8 @@ them, and the rest of the view stays the game.
   only appear in the PC stream; games running on the headset itself are not covered.
 - The headset's camera turned on in SteamVR's settings (SteamVR lists it as "Arcturus Camera"): the holes show its
   passthrough picture. handpeek's panel warns when it is off.
-- [UmeFrame](https://github.com/Minty245/UmeFrame)'s hand tracker (`fht-trackerd`) installed and running on the
-  headset: handpeek reads the hands from it. Follow UmeFrame's install instructions.
+
+Nothing else to install: handpeek brings its own hand tracker, which runs only while handpeek does.
 
 ## Install / update
 
@@ -40,7 +40,8 @@ curl -fsSL https://raw.githubusercontent.com/ppeau/handpeek/main/scripts/install
 ```
 
 Run it again to update. Everything goes in your home folder (`~/.local/share/handpeek`, no root, nothing of
-SteamOS or SteamVR is modified). **Restart SteamVR once** after the first install.
+SteamOS or SteamVR is modified): handpeek, its hand tracker and the tracker's models. **Restart SteamVR once**
+after the first install.
 
 ## Use
 
@@ -74,7 +75,9 @@ Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
   an alpha of 0 in the holes, with the hole positions read from shared memory.
 - The variants are generated **on the headset, from its own shader files**, when handpeek starts
   (`tools/holes/gen_holes_spv.py`, with SteamOS's `spirv-dis`/`spirv-as`). No SteamVR file is shipped.
-- `handpeek-holes` reads the hands from UmeFrame's tracker, projects each one into each eye, and feeds the layer.
+- `handpeek-tracker` finds and follows the hands in the Frame's cameras (it gets their pictures through a small
+  library loaded into SteamVR's camera service, which does nothing while the tracker is stopped). `handpeek-holes`
+  starts it, sends it the head pose, projects each hand into each eye, and feeds the layer; quitting stops it.
 - False hands: a hole opens only on a hand the tracker's own "is this a hand?" check scores high, or that is found
   again where a hand just was, or that rests still. Lamps, window light or reflections that the tracker keeps
   taking for a hand are learned while you play (no setup): in that direction, only a high check opens a hole.
@@ -90,7 +93,10 @@ the layer leaves them untouched: you get the normal picture, without holes, unti
   ```bash
   rm -rf ~/.local/share/handpeek ~/.config/handpeek \
          ~/.local/share/vulkan/implicit_layer.d/handpeek_holes.json \
-         ~/.local/share/applications/handpeek.desktop
+         ~/.local/share/applications/handpeek.desktop \
+         ~/.config/systemd/user/handpeek-tracker.service \
+         ~/.config/systemd/user/steamvr.service.d/handpeek-camtap.conf
+  systemctl --user daemon-reload
   find ~/.local/bin -maxdepth 1 -name 'handpeek*' -delete
   ```
 
@@ -106,18 +112,18 @@ the layer leaves them untouched: you get the normal picture, without holes, unti
 - Build, copy and install on the headset in one step from Windows:
   `.\scripts\deploy.ps1 -Target user@frame-host`
 - CI builds on every push; pushing a `v*` tag publishes a release with `SHA256SUMS`, which `install.sh` verifies.
-- `third_party/umeframe` is a vendored copy of UmeFrame, modified by handpeek: it drops tracks that aren't hands
-  (objects, light patches) and re-checks hands against a busy background on a contrast-equalised picture
-  (see `third_party/UMEFRAME_VENDORED.md`); `scripts/build-umeframe-*.sh` and `tools/ume-replay` build and tune it.
+- The hand tracker's source is in `third_party/umeframe` (changes in `third_party/UMEFRAME_VENDORED.md`), its
+  settings in `assets/tracker/tracker.conf` and its models in `assets/tracker/models`; `scripts/build-arm64.sh`
+  builds and packs it with handpeek (`scripts/build-umeframe-arm64.sh`), `tools/ume-replay` tunes it.
 
 ## Credits
 
 - [steam-frame-chroma-key](https://github.com/spyjacob/steam-frame-chroma-key) by spyjacob (MIT): the
   shader-patching method this builds on.
-- [UmeFrame](https://github.com/Minty245/UmeFrame) (MIT): hand tracking on the Frame; handpeek ships a modified
-  copy of its tracker source (changes listed in `third_party/UMEFRAME_VENDORED.md`). UmeFrame's own parts keep
-  their credits and licences: MediaPipe's models (Apache 2.0), Meta's UmeTrack (CC BY-NC 4.0, built on your PC,
-  not included), ONNX Runtime (MIT), ncnn (BSD 3-Clause).
+- The hand tracker is built from [UmeFrame](https://github.com/Minty245/UmeFrame) (MIT), modified by handpeek.
+  Its models: [UmeTrack](https://github.com/facebookresearch/UmeTrack) by Meta (CC BY-NC 4.0: non-commercial
+  use; converted for the Frame, see `assets/tracker/models/umetrack/ATTRIBUTION.txt`) and MediaPipe's hand models
+  (Apache 2.0). It runs on ONNX Runtime (MIT) and ncnn (BSD 3-Clause).
 
 Full notices in [NOTICE](NOTICE).
 

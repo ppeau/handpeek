@@ -249,7 +249,7 @@ public:
         if (!calib_dir_.empty()) {
             std::error_code ec;
             std::filesystem::create_directories(calib_dir_, ec);
-            std::fprintf(stderr, "fht-trackerd: umetrack: saving up to %d calibration samples to %s\n", calib_max_, calib_dir_.c_str());
+            std::fprintf(stderr, "handpeek-tracker: tracking: saving up to %d calibration samples to %s\n", calib_max_, calib_dir_.c_str());
         }
 
         // UmeTrack's skeleton has its own name so it can sit next to Meta's hand_model.json (older installs: either).
@@ -283,10 +283,10 @@ public:
                      net_[0].load_split(bb, prefix + "1view_head.onnx", threads, e) &&
                      net_[1].load_split(bb, prefix + "2view_head.onnx", threads, e);
             if (ok) {
-                std::fprintf(stderr, "fht-trackerd: umetrack: image backbone in ncnn (%s), the rest in ONNX Runtime\n",
+                std::fprintf(stderr, "handpeek-tracker: tracking: image backbone in ncnn (%s), the rest in ONNX Runtime\n",
                              backbone_mode_.c_str());
             } else {
-                std::fprintf(stderr, "fht-trackerd: umetrack: umetrack_backbone = %s: %s; the whole network runs in ONNX Runtime\n",
+                std::fprintf(stderr, "handpeek-tracker: tracking: umetrack_backbone = %s: %s; the whole network runs in ONNX Runtime\n",
                              backbone_mode_.c_str(), e.c_str());
                 backbone_mode_ = "onnx";
             }
@@ -307,9 +307,9 @@ public:
             bool ok = ref_[0].load(prefix + "1view.onnx", 1, e) && ref_[1].load(prefix + "2view.onnx", 1, e) &&
                       (base_is_ref_ || (base_[0].load(prefix + "1view" + suffix, 1, e) && base_[1].load(prefix + "2view" + suffix, 1, e)));
             if (ok)
-                std::fprintf(stderr, "fht-trackerd: umetrack: checking every %d network runs against the float network\n", check_every_n_);
+                std::fprintf(stderr, "handpeek-tracker: tracking: checking every %d network runs against the float network\n", check_every_n_);
             else
-                std::fprintf(stderr, "fht-trackerd: umetrack: backbone check off (%s)\n", e.c_str());
+                std::fprintf(stderr, "handpeek-tracker: tracking: backbone check off (%s)\n", e.c_str());
             if (!ok) check_every_n_ = 0;
         }
         {
@@ -324,9 +324,9 @@ public:
             if (cfg.get_bool("umetrack_emm", false)) {
                 std::string e;
                 if (access(emm.c_str(), R_OK) != 0) {
-                    std::fprintf(stderr, "fht-trackerd: umetrack: umetrack_emm is on but %s isn't there\n", emm.c_str());
+                    std::fprintf(stderr, "handpeek-tracker: tracking: umetrack_emm is on but %s isn't there\n", emm.c_str());
                 } else if (!emm_.load(emm, 1, e)) {
-                    std::fprintf(stderr, "fht-trackerd: umetrack: motion model didn't load (%s)\n", e.c_str());
+                    std::fprintf(stderr, "handpeek-tracker: tracking: motion model didn't load (%s)\n", e.c_str());
                 } else {
                     emm_on_ = true;
                     emm_bridge_ = cfg.get_bool("umetrack_emm_bridge", true);
@@ -337,7 +337,7 @@ public:
                     // Experimental (off by default): skip a second frame in a row while the prediction says the hand
                     // stays steady (measured 2026-11-29: steady hands 2.0 mm off two frames ahead, 1.7 one ahead).
                     third_rate_ = emm_fill_ && cfg.get_bool("umetrack_emm_third_rate", false);
-                    std::fprintf(stderr, "fht-trackerd: umetrack: Meta's motion model on (experimental): %s%s\n",
+                    std::fprintf(stderr, "handpeek-tracker: tracking: motion model on (experimental): %s%s\n",
                                  emm_crops_ ? "aims crops" : "", emm_bridge_ ? (emm_crops_ ? ", bridges gaps" : "bridges gaps") : "");
                 }
             }
@@ -356,17 +356,17 @@ public:
                                  cfg.get_int("swipe_hold_still_ms", 700), cfg.get_int("swipe_hold_window_ms", 1200));
                     std::string rec = cfg.get_path("umetrack_microgesture_record", "");
                     if (!rec.empty() && !mg_.record_to(rec))
-                        std::fprintf(stderr, "fht-trackerd: umetrack: can't write %s\n", rec.c_str());
-                    std::fprintf(stderr, "fht-trackerd: umetrack: Meta's microgestures on (%s)%s%s\n", mg.c_str(),
+                        std::fprintf(stderr, "handpeek-tracker: tracking: can't write %s\n", rec.c_str());
+                    std::fprintf(stderr, "handpeek-tracker: tracking: microgestures on (%s)%s%s\n", mg.c_str(),
                                  rec.empty() ? "" : ", recording to ", rec.c_str());
                 } else {
-                    std::fprintf(stderr, "fht-trackerd: umetrack: microgesture model didn't load (%s)\n", e.c_str());
+                    std::fprintf(stderr, "handpeek-tracker: tracking: microgesture model didn't load (%s)\n", e.c_str());
                 }
             }
             char ex[96] = "";
             if (has_existence_) std::snprintf(ex, sizeof(ex), ", hand existence score (unsure below %.2f)", existence_min_);
-            const char* which = !meta ? "UmeTrack" : net_[0].has_output("mv_img_features") ? "Meta DPE V32" : "Meta DPE V30";
-            std::fprintf(stderr, "fht-trackerd: umetrack: %s models, memory 18x%dx%d%s\n", which, hw, hw, ex);
+            const char* which = !meta ? "3D hand" : net_[0].has_output("mv_img_features") ? "DPE V32" : "DPE V30";
+            std::fprintf(stderr, "handpeek-tracker: tracking: %s models, memory 18x%dx%d%s\n", which, hw, hw, ex);
         }
         if (auto_scale_ && !scale_net_.load(prefix + "scale" + suffix, threads, error)) {
             error += " (hand sizing model; set umetrack_hand_scale to a number to skip it)";
@@ -419,7 +419,7 @@ public:
             return false;
         }
         if (!debug_dir_.empty()) mkdir(debug_dir_.c_str(), 0755);
-        std::fprintf(stderr, "fht-trackerd: umetrack: %s model, %d thread(s), hand size %s, %zu cameras\n",
+        std::fprintf(stderr, "handpeek-tracker: tracking: %s model, %d thread(s), hand size %s, %zu cameras\n",
                      model.c_str(), threads, auto_scale_ ? "auto (measured once both cameras see a hand)" : scale_s.c_str(),
                      cams_.size());
         return true;
@@ -493,7 +493,7 @@ public:
         // them and UmeTrack's memory sees real hand motion. Without head poses, everything is head-relative.
         if (in.head_valid != room_) {
             for (int s2 = 0; s2 < 2; ++s2) drop(s2, in.head_valid ? "switching to room space" : "head poses stopped");
-            std::fprintf(stderr, "fht-trackerd: umetrack: tracking %s\n",
+            std::fprintf(stderr, "handpeek-tracker: tracking: tracking %s\n",
                          in.head_valid ? "in room space (head poses from SteamVR)" : "relative to the headset (no head poses)");
             room_ = in.head_valid;
         }
@@ -658,12 +658,12 @@ public:
             }
             mg_.run();
             for (const auto& r : mg_.rejected)
-                std::fprintf(stderr, "fht-trackerd: microgesture: %s hand, %s (%.2f) ignored: %s\n",
+                std::fprintf(stderr, "handpeek-tracker: microgesture: %s hand, %s (%.2f) ignored: %s\n",
                              r.side ? "right" : "left", MicroGestures::name(r.gesture), r.prob,
                              r.unsure ? "the hand pose was unsure" :
                              ("the thumb stayed " + std::to_string(static_cast<int>(r.thumb_mm)) + " mm from the finger").c_str());
             for (const auto& e : mg_.events) {
-                std::fprintf(stderr, "fht-trackerd: microgesture: %s hand, %s (%.2f, thumb %.0f mm)\n",
+                std::fprintf(stderr, "handpeek-tracker: microgesture: %s hand, %s (%.2f, thumb %.0f mm)\n",
                              e.side ? "right" : "left", MicroGestures::name(e.gesture), e.prob, mg_.thumb_mm(e.side));
                 gesture_[e.side] = e.gesture;
             }
@@ -711,7 +711,7 @@ public:
                     if (!t.hiding) {
                         t.hiding = true;
                         t.hide_ts = cur_ts_;
-                        std::fprintf(stderr, "fht-trackerd: umetrack: hiding the %s hand (unsure for %s, unc %.3f, limit %.3f)\n",
+                        std::fprintf(stderr, "handpeek-tracker: tracking: hiding the %s hand (unsure for %s, unc %.3f, limit %.3f)\n",
                                      s ? "right" : "left", age < 0 || age > 10000 ? "a while" : (std::to_string(static_cast<int>(age)) + " ms").c_str(), t.sigma, doubt_sigma_);
                     }
                     continue;
@@ -720,7 +720,7 @@ public:
             }
             if (t.hiding && !bridge) {
                 t.hiding = false;
-                std::fprintf(stderr, "fht-trackerd: umetrack: showing the %s hand again\n", s ? "right" : "left");
+                std::fprintf(stderr, "handpeek-tracker: tracking: showing the %s hand again\n", s ? "right" : "left");
             }
             Hand3D h;
             h.right = s == 1;
@@ -876,7 +876,7 @@ private:
                 if (disagree) ++stats_.skeleton_disagree;
                 if (t.skeleton.push(disagree, skeleton_window_, skeleton_votes_)) {
                     ++stats_.skeleton_drops;
-                    std::fprintf(stderr, "fht-trackerd: umetrack: the %s hand is not a hand (MediaPipe sees another shape there: %d of the last %d checks, last %.2f hand sizes apart, limit %.2f)%s\n",
+                    std::fprintf(stderr, "handpeek-tracker: tracking: the %s hand is not a hand (MediaPipe sees another shape there: %d of the last %d checks, last %.2f hand sizes apart, limit %.2f)%s\n",
                                  c.side ? "right" : "left", t.skeleton.disagreeing(), t.skeleton.count, c.skeleton_err, skeleton_max_,
                                  t.probation ? ", again at the same spot" : "");
                     not_a_hand(center_of(t.mp));
@@ -1039,12 +1039,12 @@ private:
         bool any_held = held_search_ms_ > 0 && (in.held & 3);  // logged per pick-up, not per rest in the hand
         if (any_held != holding_logged_) {
             holding_logged_ = any_held;
-            if (any_held) std::fprintf(stderr, "fht-trackerd: umetrack: a controller is in a hand: searching every %.0f ms "
+            if (any_held) std::fprintf(stderr, "handpeek-tracker: tracking: a controller is in a hand: searching every %.0f ms "
                                        "while no hand is followed (%.0f ms while it rests)\n", held_search_ms_, idle_search_ms_);
         }
         if (quiet != idle_logged_) {  // logged when real hands go and come, not for every guess in between
             idle_logged_ = quiet;
-            if (quiet) std::fprintf(stderr, "fht-trackerd: umetrack: no hands for %.0f s: searching every %.0f ms (idle)\n",
+            if (quiet) std::fprintf(stderr, "handpeek-tracker: tracking: no hands for %.0f s: searching every %.0f ms (idle)\n",
                                     idle_after_s_, idle_search_ms_);
         }
         double interval = search_interval_ms_;
@@ -1355,7 +1355,7 @@ private:
         if (mg_.loaded()) outs.push_back(&mvf);
         std::string err;
         if (!net_[vi].run(ins, outs, err) || ja.data.size() < sides.size() * 20 || wp.data.size() < sides.size() * 21) {
-            if (err != last_err_) std::fprintf(stderr, "fht-trackerd: umetrack: %s\n", err.c_str());
+            if (err != last_err_) std::fprintf(stderr, "handpeek-tracker: tracking: %s\n", err.c_str());
             last_err_ = err;
             for (int s : sides) drop(s, "network error");
             return;
@@ -1449,7 +1449,7 @@ private:
         if (!size_job_.valid() || size_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         SizeResult r = size_job_.get();
         if (!r.ok) {
-            std::fprintf(stderr, "fht-trackerd: umetrack: hand sizing failed (%s); using the generic hand\n", r.err.c_str());
+            std::fprintf(stderr, "handpeek-tracker: tracking: hand sizing failed (%s); using the generic hand\n", r.err.c_str());
             auto_scale_ = false;
             return;
         }
@@ -1470,7 +1470,7 @@ private:
             std::array<float, kJoints> zero{};
             auto open = skel_.skin(zero, Mat4{});
             lm = distance(open[5], open[2]);
-            std::fprintf(stderr, "fht-trackerd: umetrack: hand size %s: %.2f x generic (wrist to middle fingertip %.0f mm, %zu samples)\n",
+            std::fprintf(stderr, "handpeek-tracker: tracking: hand size %s: %.2f x generic (wrist to middle fingertip %.0f mm, %zu samples)\n",
                          n == first ? "measured" : n >= static_cast<size_t>(size_final_) ? "final" : "refined", median,
                          lm * 1000, n);
         }
@@ -1550,7 +1550,7 @@ private:
         auto median = [&](int i) { return shape_median(i); };
         auto model = model_shape();
         std::fprintf(stderr,
-                     "fht-trackerd: umetrack: hand shape from two cameras (MediaPipe, %zu samples, %d rejected), mm, "
+                     "handpeek-tracker: tracking: hand shape from two cameras (MediaPipe, %zu samples, %d rejected), mm, "
                      "tracker's hand in brackets: wrist to middle fingertip %.0f (%.0f) | palm %.0f (%.0f) | thumb (from its knuckle) %.0f "
                      "(%.0f), index %.0f (%.0f), middle %.0f (%.0f), ring %.0f (%.0f), little %.0f (%.0f)\n",
                      shape_.size(), shape_rejected_, median(0), model[0] * 1000, median(1), model[1] * 1000,
@@ -1589,7 +1589,7 @@ private:
             shape_applied_ = true;  // the sizing network's later results no longer change the size
         }
         skel_ = generic_.scaled(scale_).with_digits(digits_);
-        std::fprintf(stderr, "fht-trackerd: umetrack: hand shape applied: size %.2f x generic (%s), digits: %s\n", scale_,
+        std::fprintf(stderr, "handpeek-tracker: tracking: hand shape applied: size %.2f x generic (%s), digits: %s\n", scale_,
                      auto_scale_ ? "from the measurement" : "umetrack_hand_scale, unchanged",
                      !shape_digits_ ? "Meta's proportions (hand_shape_auto = size)" : changed.empty() ? "unchanged" : changed.c_str());
     }
@@ -1714,7 +1714,7 @@ private:
             }
         }
         if (line.empty()) return;
-        std::fprintf(stderr, "fht-trackerd: still test: head yaw %+.0f pitch %+.0f%s\n", yaw, pitch, line.c_str());
+        std::fprintf(stderr, "handpeek-tracker: still test: head yaw %+.0f pitch %+.0f%s\n", yaw, pitch, line.c_str());
     }
 
     // Saves the network inputs now and then (umetrack_calib_dir) so the 8-bit model can be re-calibrated on this
@@ -1740,7 +1740,7 @@ private:
         }
         std::fclose(f);
         if (++calib_saved_ == calib_max_)
-            std::fprintf(stderr, "fht-trackerd: umetrack: saved %d calibration samples to %s\n", calib_saved_, calib_dir_.c_str());
+            std::fprintf(stderr, "handpeek-tracker: tracking: saved %d calibration samples to %s\n", calib_saved_, calib_dir_.c_str());
     }
 
     // A hand's 21 points from one network output (hand `b` of the batch), with skeleton `sk`.
@@ -1818,7 +1818,7 @@ private:
         }
         int n = std::max(1, stats_.frames);
         std::fprintf(stderr,
-                     "fht-trackerd: umetrack:%s crops %.1f ms, network %.1f ms | background: checks %.1f ms x%d, search %.1f ms x%d%s, "
+                     "handpeek-tracker: tracking:%s crops %.1f ms, network %.1f ms | background: checks %.1f ms x%d, search %.1f ms x%d%s, "
                      "new %d%s%s%s, dropped %d%s%s%s%s%s\n",
                      hands.empty() ? " no hands |" : hands.c_str(), stats_.crop_ms / n, stats_.net_ms / n,
                      stats_.checks ? stats_.check_ms / stats_.checks : 0.0, stats_.checks,
@@ -1852,7 +1852,7 @@ private:
                            : ""))
                          .c_str());
         if (emm_on_ && stats_.emm_runs)
-            std::fprintf(stderr, "fht-trackerd: umetrack: motion model: %.2f ms per run x%d, crops aimed %d, gaps bridged %d, "
+            std::fprintf(stderr, "handpeek-tracker: tracking: motion model: %.2f ms per run x%d, crops aimed %d, gaps bridged %d, "
                          "look-aheads sent %d, half-rate frames filled %d; look-ahead off by %.1f mm at the wrist (%.0f max), "
                          "%.1f at the index tip\n",
                          stats_.emm_ms / stats_.emm_runs, stats_.emm_runs, stats_.emm_crops, stats_.emm_bridged, stats_.emm_ahead,
@@ -1860,7 +1860,7 @@ private:
                          stats_.ahead_err_max, stats_.ahead_err_n ? stats_.ahead_tip_err / stats_.ahead_err_n : 0.0);
         if (emm_on_ && stats_.ahead2_err_n) {
             auto avg = [](double sum, int n) { return n ? sum / n : 0.0; };
-            std::fprintf(stderr, "fht-trackerd: umetrack: motion model, two frames ahead (measured only): off by %.1f mm at the "
+            std::fprintf(stderr, "handpeek-tracker: tracking: motion model, two frames ahead (measured only): off by %.1f mm at the "
                          "wrist (%.0f max), %.1f at the index tip, x%d; steady hand: one ahead %.1f mm (x%d), two ahead %.1f "
                          "(%.0f max, x%d)\n",
                          avg(stats_.ahead2_err, stats_.ahead2_err_n), stats_.ahead2_err_max,
@@ -1872,20 +1872,20 @@ private:
             std::string c;
             for (int g = 1; g < MicroGestures::kGestures; ++g)
                 if (mg_.counts[g]) c += ", " + std::string(MicroGestures::name(g)) + " " + std::to_string(mg_.counts[g]);
-            std::fprintf(stderr, "fht-trackerd: microgestures: %.1f ms per run x%d, a hand frame every %.0f ms%s\n",
+            std::fprintf(stderr, "handpeek-tracker: microgestures: %.1f ms per run x%d, a hand frame every %.0f ms%s\n",
                          mg_.total_ms / mg_.runs, mg_.runs, mg_.gap_ms_avg, c.c_str());
             mg_.total_ms = 0;
             mg_.runs = 0;
             mg_.counts = {};
         }
         if (guess_seeds_ && (stats_.guesses_kept || stats_.guesses_rejected))
-            std::fprintf(stderr, "fht-trackerd: umetrack: Meta's detector finds: %d became hands, %d weren't hands\n",
+            std::fprintf(stderr, "handpeek-tracker: tracking: detector finds: %d became hands, %d weren't hands\n",
                          stats_.guesses_kept, stats_.guesses_rejected);
         if (stats_.net_frames)
-            std::fprintf(stderr, "fht-trackerd: umetrack: the cameras a hand was seen with changed on %d%% of network runs (x%d)\n",
+            std::fprintf(stderr, "handpeek-tracker: tracking: the cameras a hand was seen with changed on %d%% of network runs (x%d)\n",
                          100 * stats_.cam_changes / stats_.net_frames, stats_.net_frames);
         if (frame_n_[0] + frame_n_[1] > 0)
-            std::fprintf(stderr, "fht-trackerd: umetrack: tracking frames while a search ran %.1f ms avg / %.1f max (x%d), "
+            std::fprintf(stderr, "handpeek-tracker: tracking: tracking frames while a search ran %.1f ms avg / %.1f max (x%d), "
                                  "with none %.1f ms avg / %.1f max (x%d)\n",
                          frame_n_[1] ? frame_ms_[1] / frame_n_[1] : 0.0, frame_max_[1], frame_n_[1],
                          frame_n_[0] ? frame_ms_[0] / frame_n_[0] : 0.0, frame_max_[0], frame_n_[0]);
@@ -1893,7 +1893,7 @@ private:
         {
             std::lock_guard<std::mutex> lk(check_m_);
             if (check_.n)
-                std::fprintf(stderr, "fht-trackerd: umetrack: backbone check (x%d hands), furthest point from the float network's: "
+                std::fprintf(stderr, "handpeek-tracker: tracking: backbone check (x%d hands), furthest point from the float network's: "
                                      "%s %.1f mm avg (%.1f max), ONNX Runtime %s %.1f mm avg (%.1f max)\n",
                              check_.n, backbone_mode_.c_str(), check_.split / check_.n, check_.split_max,
                              base_is_ref_ ? "float" : "int8", check_.base / check_.n, check_.base_max);
@@ -1989,11 +1989,11 @@ private:
             m = std::clamp(static_cast<int>(std::lround(fast_steady_ms_ * 0.001f / frame_dt_)) - 1, 1, 5);
         if (m != max_skips_ || fast != fast_logged_) {
             if (fast && m > 1)
-                std::fprintf(stderr, "fht-trackerd: umetrack: fast camera mode (a frame every %.1f ms): a steady hand gets "
+                std::fprintf(stderr, "handpeek-tracker: tracking: fast camera mode (a frame every %.1f ms): a steady hand gets "
                              "a real frame every %d (about every %.0f ms), the motion model fills the rest "
                              "(umetrack_fast_steady_ms)\n", frame_dt_ * 1000, m + 1, frame_dt_ * 1000 * (m + 1));
             else if (fast_logged_ && !fast)
-                std::fprintf(stderr, "fht-trackerd: umetrack: normal camera rate again (a frame every %.1f ms)\n", frame_dt_ * 1000);
+                std::fprintf(stderr, "handpeek-tracker: tracking: normal camera rate again (a frame every %.1f ms)\n", frame_dt_ * 1000);
             max_skips_ = m;
             fast_logged_ = fast;
         }
@@ -2128,7 +2128,7 @@ private:
         auto t0 = Clock::now();
         if (!emm_.run(ins, outs, err) || a.data.size() < 240 || tr.data.size() < 36 || rot.data.size() < 108 ||
             h2.data.size() < 512) {
-            if (err != last_err_) std::fprintf(stderr, "fht-trackerd: umetrack: motion model: %s\n", err.c_str());
+            if (err != last_err_) std::fprintf(stderr, "handpeek-tracker: tracking: motion model: %s\n", err.c_str());
             last_err_ = err;
             return;
         }

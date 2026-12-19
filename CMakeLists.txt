@@ -75,7 +75,7 @@ install(TARGETS handpeek_holes_layer LIBRARY DESTINATION lib)
 
 add_executable(handpeek-holes src/holes/holes_main.cpp src/holes/ui_paint.cpp)
 target_include_directories(handpeek-holes PRIVATE src third_party/vulkan/include third_party/stb)
-target_link_libraries(handpeek-holes PRIVATE ume_core openvr_api ${CMAKE_DL_LIBS})
+target_link_libraries(handpeek-holes PRIVATE ume_core openvr_api pthread ${CMAKE_DL_LIBS})
 # libopenvr_api.so is found in ../lib; libstdc++ is static so the binary does not depend on the toolchain's.
 set_target_properties(handpeek-holes PROPERTIES INSTALL_RPATH "$ORIGIN/../lib" BUILD_RPATH "$ORIGIN")
 target_link_options(handpeek-holes PRIVATE -static-libstdc++ -static-libgcc)
