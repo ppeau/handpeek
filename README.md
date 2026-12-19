@@ -13,7 +13,7 @@ them, and the rest of the view stays the game.
 > **Known Steam Frame bug (SteamOS 0.5.11, not handpeek): the right hand is tracked less well than the left.**
 > SteamOS gives a copy of the upper *left* tracking camera's picture where the upper *right* camera's should be,
 > so your right hand is seen by 2 cameras instead of 3. It happens with every app that uses the Frame's cameras,
-> and a factory reset doesn't fix it. handpeek ignores the copy; an update that copes better with it is being tested. Details: [Known issue](#known-issue-the-right-hand-is-tracked-less-well-steamos-0511).
+> and a factory reset doesn't fix it. handpeek ignores the copy. Reported to Valve: [SteamOS #3227](https://github.com/ValveSoftware/SteamOS/issues/3227). Details: [Known issue](#known-issue-the-right-hand-is-tracked-less-well-steamos-0511).
 
 > [!WARNING]
 > **Steam Frame only.** handpeek works inside the Steam Frame's own SteamVR compositor (SteamOS on the headset),
@@ -99,8 +99,8 @@ camera's picture** where the upper right camera's should be:
 
 - It opens `upper_right` on its own video node (its log says `TrackingCameraInit: index: 3. video device:
   /dev/video7`), but every frame there is byte for byte the same as `upper_left`'s on `/dev/video6`, noise included.
-- In the headset's camera graph, the upper right sensor (`og0ve10 5-003e`) has no route to any receiver: both upper
-  video nodes are fed by the upper left sensor.
+- Covering the upper right lens with a hand changes nothing on `/dev/video7`: it keeps showing the left side of the
+  room, the same as `/dev/video6`.
 - Others see the same: [QuestLHSync #100](https://github.com/CreoleVR/QuestLHSync/issues/100) (since a SteamVR
   update; a factory reset doesn't help).
 
@@ -108,7 +108,7 @@ So the left hand can be seen by three cameras and the right hand only by two. ha
 would be the left camera's picture placed as the right camera). When Valve routes the upper right camera again, the
 tracker will use it.
 
-Not reported on Valve's public trackers yet (2026-12-19). Beware of "fixes" posted in comments that ask you to paste
+Reported to Valve on 2026-12-19: [ValveSoftware/SteamOS #3227](https://github.com/ValveSoftware/SteamOS/issues/3227). Beware of "fixes" posted in comments that ask you to paste
 a command into PowerShell: one going around runs a remote script.
 
 ## Turn off / uninstall
