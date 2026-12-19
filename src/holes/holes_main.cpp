@@ -228,9 +228,35 @@ struct Hand {
     V3 hole{};                    // where its hole is: the last place this hand was seen while confirmed
     int64_t hole_ns = 0;          // ... and when; held from there for hold_ms
     bool hole_on = false;
+    char by = 0;                  // what showed it: 'c' a high check, 'k' found again where it was, 's' stays put
+    int64_t low_ns = 0;           // since when the tracker's check says "surely not a hand" (0: it doesn't)
+    int64_t good_ns = 0;          // since when it says "a hand" (0: it doesn't)
     handpeek::RunStats stats;     // for the log: to tell false finds from real hands
 };
 handpeek::SpotMemory g_spots;
+
+// Not-a-hand spots, learned while running (no setup): a lamp, a window's light or a reflection that the tracker
+// keeps finding as a hand stays at the same place in the room. Where a find's check has said "surely not a hand"
+// (smoothed < kNotHand) for kNotHandNs, that spot is remembered for kSpotKeepNs (renewed while it happens again):
+// a find within kSpotM of it is shown only on a high check, not on the weaker proofs (found again where a hand
+// was, stays put), and a hole shown there on those proofs is taken away. A real hand there still gets its hole
+// on its check, and once it has checked high for kSpotClearNs it clears the spot. A hole shown on a high check
+// that then says "surely not a hand" for kNotHandCheckedNs is taken away too.
+// Tried offline: in a game, 12 of 13 such cases were one lamp-lit spot (about 66 s of false holes, down to about
+// 1 s each); on two room recordings, real hands kept their holes (0.2 s lost in 100 s).
+struct NotHandSpot { V3 p; int64_t ns; };
+std::vector<NotHandSpot> g_not_hand;
+constexpr float kNotHand = 0.15f;
+constexpr int64_t kNotHandNs = 1000000000LL, kNotHandCheckedNs = 1500000000LL, kSpotKeepNs = 300000000000LL, kSpotClearNs = 2000000000LL;
+constexpr float kSpotM = 0.25f;
+constexpr size_t kMaxSpots = 16;
+bool near_not_hand(const V3& w) {
+    for (const auto& z : g_not_hand) {
+        const V3 d{w.x - z.p.x, w.y - z.p.y, w.z - z.p.z};
+        if (d.x * d.x + d.y * d.y + d.z * d.z < kSpotM * kSpotM) return true;
+    }
+    return false;
+}
 constexpr int64_t kRunGapNs = 120000000;
 constexpr float kShowPresence = 0.7f;  // smoothed hand check needed to show a hand
 constexpr float kRefindM = 0.2f;       // a held hand found again this close to its hole keeps it
@@ -596,9 +622,11 @@ int main(int argc, char** argv) {
                     const bool same = hv.hole_on && now - hv.hole_ns <= kKnownNs &&
                                       dh.x * dh.x + dh.y * dh.y + dh.z * dh.z < kRefindM * kRefindM;
                     end_run(hv);
-                    hv.run_ns = now, hv.confirmed = same;
+                    hv.run_ns = now, hv.confirmed = same && !near_not_hand(world);
+                    hv.low_ns = hv.good_ns = 0;
                     hv.stats.start(h.side == 1 ? 1 : 0, now, g_spots);
-                    if (same) hv.stats.mark_shown(now, 'k');
+                    hv.by = hv.confirmed ? 'k' : 0;
+                    if (hv.confirmed) hv.stats.mark_shown(now, 'k');
                 }
                 hv.world = world;
                 if (hp.bPoseIsValid) hv.stats.add(h, room, hp.mDeviceToAbsoluteTracking, now);
@@ -616,6 +644,46 @@ int main(int argc, char** argv) {
                 // follows it, even when its check falls: real hands score low at the edge of the cameras' view
                 // (resting on an armrest), and false finds rarely get this far.
                 const float pres = hv.stats.presence(), jit = hv.stats.jitter();
+                bool not_hand_spot = near_not_hand(world);
+                if (hv.stats.checked() && pres >= 0 && pres < kNotHand) {
+                    if (!hv.low_ns) hv.low_ns = now;
+                    if (now - hv.low_ns >= kNotHandNs) {
+                        bool known = false;
+                        for (auto& z : g_not_hand) {
+                            const V3 d{world.x - z.p.x, world.y - z.p.y, world.z - z.p.z};
+                            if (d.x * d.x + d.y * d.y + d.z * d.z < kSpotM * kSpotM) { z.ns = now, known = true; break; }
+                        }
+                        if (!known) {
+                            if (g_not_hand.size() >= kMaxSpots) g_not_hand.erase(g_not_hand.begin());
+                            g_not_hand.push_back({world, now});
+                            log("not-a-hand spot %zu learned at (%+.2f %+.2f %+.2f)", g_not_hand.size(), world.x, world.y, world.z);
+                        }
+                        not_hand_spot = true;
+                        // A hole shown on a weak proof goes; one shown on a high check goes a little later (a lamp
+                        // can pass one check: in a game, such holes stayed 2-7 s; real hands never scored this low
+                        // for this long, even at the edge of the view).
+                        if (hv.confirmed && (hv.by != 'c' || now - hv.low_ns >= kNotHandCheckedNs)) {
+                            hv.confirmed = false, hv.hole_on = false, hv.by = 0;
+                            if (g_verbose) log("%s hand: not a hand here, hole taken away", h.side == 1 ? "right" : "left");
+                        }
+                    }
+                } else {
+                    hv.low_ns = 0;
+                }
+                if (hv.stats.checked() && pres >= kShowPresence) {
+                    if (!hv.good_ns) hv.good_ns = now;
+                    if (not_hand_spot && now - hv.good_ns >= kSpotClearNs) {
+                        const size_t n0 = g_not_hand.size();
+                        g_not_hand.erase(std::remove_if(g_not_hand.begin(), g_not_hand.end(), [&](const NotHandSpot& z) {
+                            const V3 d{world.x - z.p.x, world.y - z.p.y, world.z - z.p.z};
+                            return d.x * d.x + d.y * d.y + d.z * d.z < kSpotM * kSpotM;
+                        }), g_not_hand.end());
+                        if (g_not_hand.size() != n0) log("not-a-hand spot cleared: a hand checked high there");
+                        not_hand_spot = false;
+                    }
+                } else {
+                    hv.good_ns = 0;
+                }
                 const bool old_enough = now - hv.run_ns >= static_cast<int64_t>(set.show_after_ms) * 1000000LL;
                 // The check's score depends on the room (in a darker one real hands score 0.2-0.6, like a tissue in
                 // a bright one), so it is one proof among three, each enough alone:
@@ -626,7 +694,7 @@ int main(int argc, char** argv) {
                 if (!hv.confirmed) {
                     const bool check = old_enough && hv.stats.checked() && pres >= kShowPresence && jit >= 0 &&
                                        (pres >= 0.9f || jit < kMaxJitterM);
-                    if (check || hv.stats.stays_put(now)) hv.confirmed = true, hv.stats.mark_shown(now, check ? 'c' : 's');
+                    if (check || (!not_hand_spot && hv.stats.stays_put(now))) hv.confirmed = true, hv.by = check ? 'c' : 's', hv.stats.mark_shown(now, hv.by);
                 }
                 // A confirmed hand moves its hole. A new, unconfirmed find (the same hand scored low at the edge of
                 // the view, or something else) leaves a held hole where it is until it is confirmed itself.
@@ -634,6 +702,9 @@ int main(int argc, char** argv) {
             }
         }
 
+        g_not_hand.erase(std::remove_if(g_not_hand.begin(), g_not_hand.end(),
+                                        [&](const NotHandSpot& z) { return now - z.ns > kSpotKeepNs; }),
+                         g_not_hand.end());
         handpeek::HolesPush out;
         handpeek::holes_off(out);
         out.params[0] = 1.0f - set.feather_pct / 100.0f;
