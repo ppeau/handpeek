@@ -37,9 +37,14 @@ public:
         const float m = 40;
         float base = 92;
         f.bold.draw(c_, m, base, "HANDPEEK", 52, kWhite);
-        f.regular.draw(c_, m + f.bold.width("HANDPEEK", 52) + 20, base, "for Steam Frame", 28, kAccent);
-        const std::string by = "by NonameVR";
-        f.regular.draw(c_, kW - m - f.regular.width(by, 28), base, by, 28, kMuted);
+        // "for Steam Frame" over "by NonameVR", the two lines together as tall as HANDPEEK's capitals
+        {
+            const float tall = f.bold.cap_height(52), per = f.regular.cap_height(100) / 100;
+            const float size = tall / (2.5f * per), cap = per * size;
+            const float x2 = m + f.bold.width("HANDPEEK", 52) + 18;
+            f.regular.draw(c_, x2, base - tall + cap, "for Steam Frame", size, kAccent);
+            f.regular.draw(c_, x2, base, "by NonameVR", size, kMuted);
+        }
 
         // status chips
         float x = m;
