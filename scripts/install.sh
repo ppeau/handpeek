@@ -83,59 +83,10 @@ fi
 systemctl --user daemon-reload >/dev/null 2>&1 || true
 find "$BIN" -maxdepth 1 -type l -name 'handpeek*' ! -exec test -e {} \; -delete 2>/dev/null || true
 
-if [ -f "$PREFIX/current/lib/libhandpeek_holes_layer.so" ]; then
-  LAYER_DIR="${HOME}/.local/share/vulkan/implicit_layer.d"
-  mkdir -p "$LAYER_DIR"
-  cat > "$LAYER_DIR/handpeek_holes.json" <<EOF
-{
-  "file_format_version": "1.2.0",
-  "layer": {
-    "name": "VK_LAYER_HANDPEEK_HOLES",
-    "type": "GLOBAL",
-    "library_path": "$PREFIX/current/lib/libhandpeek_holes_layer.so",
-    "api_version": "1.3.0",
-    "implementation_version": "1",
-    "description": "handpeek: passthrough holes around the hands (vrcompositor only)",
-    "functions": { "vkNegotiateLoaderLayerInterfaceVersion": "handpeek_holes_NegotiateLoaderLayerInterfaceVersion" },
-    "disable_environment": { "HANDPEEK_HOLES_DISABLE": "1" }
-  }
-}
-EOF
-fi
-
-# The hand tracker: started by handpeek when you launch it and stopped when you quit it (never at boot).
-UNIT_DIR="${HOME}/.config/systemd/user"
-mkdir -p "$UNIT_DIR" "${HOME}/.config/handpeek"
-if [ -x "$PREFIX/current/bin/handpeek-tracker" ]; then
-  cp "$PREFIX/current/share/handpeek/tracker/tracker.conf" "${HOME}/.config/handpeek/tracker.conf"
-  cat > "$UNIT_DIR/handpeek-tracker.service" <<EOF
-[Unit]
-Description=Handpeek hand tracker (started and stopped by Handpeek)
-After=steamvr.service
-
-[Service]
-ExecStart=$PREFIX/current/bin/handpeek-tracker --config %h/.config/handpeek/tracker.conf
-Restart=on-failure
-RestartSec=3
-Nice=5
-EOF
-  # It gets the camera frames from SteamVR's camera service through a small library loaded into SteamVR (in your home
-  # folder, takes effect when SteamVR restarts; it does nothing while the tracker is stopped). If a library with the
-  # same job is already loaded there by another file, that one is kept.
-  DROPIN_DIR="$UNIT_DIR/steamvr.service.d"
-  mkdir -p "$DROPIN_DIR"
-  OURS="$DROPIN_DIR/handpeek-camtap.conf"
-  if grep -l camtap "$DROPIN_DIR"/*.conf 2>/dev/null | grep -qv "handpeek-camtap.conf"; then
-    [ -f "$OURS" ] && mv -f "$OURS" "$OURS.off"
-  else
-    others="$(systemctl --user show steamvr.service -p Environment --value 2>/dev/null | tr ' ' '\n' \
-              | sed -n 's/^LD_PRELOAD=//p' | tr ':' '\n' | grep -v camtap | tr '\n' ' ' || true)"
-    printf '[Service]\nEnvironment="LD_PRELOAD=%s"\n' \
-      "$(echo "$PREFIX/current/lib/libhandpeek_camtap.so $others" | xargs)" > "$OURS"
-  fi
-  systemctl --user daemon-reload >/dev/null 2>&1 || true
-  systemctl --user try-restart handpeek-tracker.service >/dev/null 2>&1 || true
-fi
+# The engine: the compositor layer for the holes, the hand tracker (started and stopped by handpeek, never at boot)
+# and the camera library it needs (see share/handpeek/engine-install.sh). Replaces Zonepeek if it is installed.
+. "$PREFIX/current/share/handpeek/engine-install.sh"
+peek_install_engine handpeek Handpeek
 
 # handpeek's variants of the compositor's shaders, made now from this headset's own files: the compositor picks them
 # up when it next starts.

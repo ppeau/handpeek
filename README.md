@@ -1,10 +1,10 @@
 # handpeek for Steam Frame
 
-See your real hands â€” and the keyboard, mouse or HOTAS under them â€” while you play a PC VR game streamed to the
+See your real hands — and the keyboard, mouse or HOTAS under them — while you play a PC VR game streamed to the
 **Steam Frame**. handpeek cuts a soft round hole around each hand in the game picture, and the headset's own
 passthrough (Valve's camera image, in colour, with no distortion or lag of its own) shows through it.
 
-Made for sim rigs (Star Citizen, flight and racing sims): hands at 10â€“70 cm, seen through two circles that follow
+Made for sim rigs (Star Citizen, flight and racing sims): hands at 10–70 cm, seen through two circles that follow
 them, and the rest of the view stays the game.
 
 > Unofficial. Not affiliated with or endorsed by Valve.
@@ -46,22 +46,22 @@ after the first install.
 ## Use
 
 1. Start SteamVR on the PC, so the headset shows the PC stream.
-2. In the headset's menu bar: **+ â€º Launch a program â€º Handpeek**.
+2. In the headset's menu bar: **+ › Launch a program › Handpeek**.
 3. Its panel appears in the bar. Everything you change there applies at once:
 
    <img src="docs/panel.png" alt="The Handpeek panel in the SteamVR dashboard" width="420">
 
-   - **PC link / Camera / hands** â€” status at a glance (green: fine, yellow: reconnecting, red: needs you)
-   - **Holes** â€” on / off
-   - **Left hand / Both hands / Right hand** â€” which hands get a hole
-   - **Size** â€” hole size at the hand (cm)
-   - **Edge fade** â€” how soft the edge is
-   - **Inward** / **Height** â€” move both holes toward the nose / up, to sit them on your hands
-   - **Depth** â€” how strongly the holes follow your hands in depth
-   - **Opacity** â€” how much of the passthrough shows in the hole
-   - **Show after** â€” how long a hand must be seen before its hole opens (filters out false detections)
-   - **Hold when lost** â€” how long a hole stays where a hand was when the tracker loses it
-   - **Quit Handpeek** â€” stops it; the holes close.
+   - **PC link / Camera / hands** — status at a glance (green: fine, yellow: reconnecting, red: needs you)
+   - **Holes** — on / off
+   - **Left hand / Both hands / Right hand** — which hands get a hole
+   - **Size** — hole size at the hand (cm)
+   - **Edge fade** — how soft the edge is
+   - **Inward** / **Height** — move both holes toward the nose / up, to sit them on your hands
+   - **Depth** — how strongly the holes follow your hands in depth
+   - **Opacity** — how much of the passthrough shows in the hole
+   - **Show after** — how long a hand must be seen before its hole opens (filters out false detections)
+   - **Hold when lost** — how long a hole stays where a hand was when the tracker loses it
+   - **Quit Handpeek** — stops it; the holes close.
 
 Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
 
@@ -74,7 +74,7 @@ Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
   of its shaders (the PC-stream shader and the foveal-sharpening one), the layer uses variants instead that write
   an alpha of 0 in the holes, with the hole positions read from shared memory.
 - The variants are generated **on the headset, from its own shader files**, when handpeek starts
-  (`tools/holes/gen_holes_spv.py`, with SteamOS's `spirv-dis`/`spirv-as`). No SteamVR file is shipped.
+  (`engine/tools/holes/gen_holes_spv.py`, with SteamOS's `spirv-dis`/`spirv-as`). No SteamVR file is shipped.
 - `handpeek-tracker` finds and follows the hands in the Frame's cameras (it gets their pictures through a small
   library loaded into SteamVR's camera service, which does nothing while the tracker is stopped). `handpeek-holes`
   starts it, sends it the head pose, projects each hand into each eye, and feeds the layer; quitting stops it.
@@ -107,26 +107,27 @@ the layer leaves them untouched: you get the normal picture, without holes, unti
 
 - Troubleshooting: `handpeek-capture OUT.mp4 [FPS] [SECONDS]` records what the headset shows (off when not
   recording), and `handpeek-holes --record FILE` records the tracker's packets with the head pose, to replay offline.
+- handpeek is built on [peekengine](https://github.com/ppeau/peekengine), in `engine/` (a git submodule: clone
+  with `git clone --recurse-submodules`, or run `git submodule update --init`). The engine has the hand tracker, the
+  compositor layer that cuts the holes and the panel drawing; handpeek has the app (`src/holes/holes_main.cpp`), its
+  panel and settings.
 - Build for the Frame: `scripts/build-arm64.sh` (x86_64 Linux / WSL; needs
-  `cmake ninja-build g++-aarch64-linux-gnu`).
+  `cmake ninja-build g++-aarch64-linux-gnu patchelf`).
 - Build, copy and install on the headset in one step from Windows:
   `.\scripts\deploy.ps1 -Target user@frame-host`
 - CI builds on every push; pushing a `v*` tag publishes a release with `SHA256SUMS`, which `install.sh` verifies.
-- The hand tracker's source is in `third_party/umeframe` (changes in `third_party/UMEFRAME_VENDORED.md`), its
-  settings in `assets/tracker/tracker.conf` and its models in `assets/tracker/models`; `scripts/build-arm64.sh`
-  builds and packs it with handpeek (`scripts/build-umeframe-arm64.sh`), `tools/ume-replay` tunes it.
 
 ## Credits
 
 - [steam-frame-chroma-key](https://github.com/spyjacob/steam-frame-chroma-key) by spyjacob (MIT): the
   shader-patching method this builds on.
-- The hand tracker is built from [UmeFrame](https://github.com/Minty245/UmeFrame) (MIT), modified by handpeek.
+- The hand tracker (in peekengine) is built from [UmeFrame](https://github.com/Minty245/UmeFrame) (MIT), modified by handpeek.
   Its models: [UmeTrack](https://github.com/facebookresearch/UmeTrack) by Meta (CC BY-NC 4.0: non-commercial
-  use; converted for the Frame, see `assets/tracker/models/umetrack/ATTRIBUTION.txt`) and MediaPipe's hand models
+  use; converted for the Frame, see `engine/assets/tracker/models/umetrack/ATTRIBUTION.txt`) and MediaPipe's hand models
   (Apache 2.0). It runs on ONNX Runtime (MIT) and ncnn (BSD 3-Clause).
 
 Full notices in [NOTICE](NOTICE).
 
 ## License
 
-MIT â€” see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

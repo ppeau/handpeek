@@ -12,7 +12,10 @@
 #include <sstream>
 #include <string>
 
+// handpeek uses peekengine's parts (namespace peek) as its own.
+namespace peek {}
 namespace handpeek {
+using namespace peek;
 
 constexpr int kHoldAlways = 60000;  // hold_ms value meaning "keep the hole until the hand is seen again"
 // The steps of hold_ms in the panel.

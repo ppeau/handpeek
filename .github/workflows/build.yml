@@ -17,13 +17,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          submodules: true
       - name: Install cross toolchain
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++-aarch64-linux-gnu patchelf
       - name: Cache the tracker's libraries (ONNX Runtime, ncnn)
         uses: actions/cache@v4
         with:
-          path: build/umeframe-arm64/deps
-          key: tracker-deps-${{ hashFiles('scripts/build-umeframe-arm64.sh') }}
+          path: engine/build/tracker-arm64/deps
+          key: tracker-deps-${{ hashFiles('engine/scripts/build-tracker-arm64.sh') }}
       - name: Build
         run: bash scripts/build-arm64.sh
       - uses: actions/upload-artifact@v4

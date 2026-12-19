@@ -1,8 +1,8 @@
 // handpeek-holes: tells handpeek's compositor layer where the hands are, so Valve's own passthrough shows through a
 // hole around each hand in the PC stream.
 //
-// Hands: handpeek's tracker (handpeek-tracker, started and stopped with this program) on 127.0.0.1:27880; it gets
-// the head pose from here (127.0.0.1:27881) to place the hands in the room. Head and eyes: SteamVR. Each loop it projects each
+// Hands: handpeek's tracker (handpeek-tracker, started and stopped with this program through peekengine's
+// TrackerLink, which also sends it the head pose). Head and eyes: SteamVR. Each loop it projects each
 // palm into each eye's picture and writes an ellipse (uv centre, 1/radius) to /run/user/<uid>/handpeek-holes.
 // At start it also makes handpeek's variant of the compositor's stream shader for the installed SteamVR (needs
 // spirv-dis/spirv-as from SteamOS and python3), and turns on SteamVR's camera/forceSceneAlphaBlending.
@@ -35,7 +35,9 @@
 #include "holes/hand_stats.h"
 #include "holes/holes_panel.h"
 #include "holes/holes_shm.h"
-#include "overlay/vk_textures.h"
+#include "holes/shaders.h"
+#include "tracker/tracker_link.h"
+#include "vr/vk_textures.h"
 #include "output/packet.h"
 #include "overlay/settings.h"
 
@@ -69,12 +71,6 @@ std::string home() {
     return h ? h : "";
 }
 
-uint64_t fnv64(const std::vector<char>& v) {
-    uint64_t h = 1469598103934665603ull;
-    for (char c : v) h = (h ^ static_cast<uint8_t>(c)) * 1099511628211ull;
-    return h;
-}
-
 std::vector<char> read_file(const std::string& path) {
     std::vector<char> v;
     FILE* f = fopen(path.c_str(), "rb");
@@ -84,129 +80,6 @@ std::vector<char> read_file(const std::string& path) {
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) v.insert(v.end(), buf, buf + n);
     fclose(f);
     return v;
-}
-
-std::string exe_dir() {
-    char p[4096];
-    ssize_t n = readlink("/proc/self/exe", p, sizeof p - 1);
-    if (n <= 0) return ".";
-    p[n] = 0;
-    std::string s(p);
-    return s.substr(0, s.rfind('/'));
-}
-
-// Make handpeek's variant of each of Valve's shaders it replaces, if not there yet:
-// ~/.local/share/handpeek/holes/v2/h_<hash>.spv (stream picture) or f_<hash>.spv (foveal inset). The compositor uses
-// the _ck ones when the colour camera accessory is not plugged in.
-// made: a variant was made now (the compositor needs a restart to use it). Returns false if any is missing.
-bool ensure_shaders(bool& made) {
-    made = false;
-    bool ok = true;
-    const char* const vk = "/opt/steamvr/resources/shaders/vulkan/";
-    const char* stocks[] = {"distort_ps_achromatic_se2.spv", "distort_ps_achromatic_se2_ck.spv", "fsharp_vr_se2_ps.spv",
-                            "fsharp_vr_se2_ck_ps.spv"};
-    const std::string dir = home() + "/.local/share/handpeek/holes/v2";
-    mkdir((home() + "/.local/share/handpeek").c_str(), 0755);
-    mkdir((home() + "/.local/share/handpeek/holes").c_str(), 0755);
-    mkdir(dir.c_str(), 0755);
-    const std::string gen = exe_dir() + "/../share/handpeek/gen_holes_spv.py";
-    for (const char* stock_name : stocks) {
-        const std::string stock_path = std::string(vk) + stock_name;
-        const char* stock = stock_path.c_str();
-        auto code = read_file(stock);
-        if (code.empty()) {
-            log("can't read %s", stock);
-            ok = false;
-            continue;
-        }
-        char name[64];
-        snprintf(name, sizeof name, "%s_%016llx.spv", strncmp(stock_name, "fsharp", 6) == 0 ? "f" : "h",
-                 static_cast<unsigned long long>(fnv64(code)));
-        const std::string out = dir + "/" + name;
-        struct stat st;
-        if (stat(out.c_str(), &st) == 0) continue;
-        const std::string tmp = dir + "/tmp";
-        const std::string cmd = "spirv-dis '" + std::string(stock) + "' -o '" + tmp + ".orig.spvasm' && python3 -I '" + gen +
-                                "' '" + tmp + ".orig.spvasm' '" + tmp + ".spvasm' && spirv-as --target-env vulkan1.1 '" + tmp +
-                                ".spvasm' -o '" + tmp + ".spv' && spirv-val --target-env vulkan1.1 '" + tmp + ".spv' && mv '" +
-                                tmp + ".spv' '" + out + "'";
-        int r = system(cmd.c_str());
-        if (r != 0 || stat(out.c_str(), &st) != 0) {
-            log("could not make handpeek's variant of %s (exit %d)", stock, r);
-            ok = false;
-            continue;
-        }
-        log("made %s for %s", out.c_str(), stock);
-        made = true;
-    }
-    return ok;
-}
-
-// handpeek's own ports (handpeek-tracker's config says the same): apart from any other hand tracker on the headset.
-constexpr uint16_t kHandsPort = 27880, kHeadPort = 27881;
-
-// The tracker places the hands in the room with the head pose at each camera frame's time: sent here every 5 ms,
-// with the time it was read (it keeps the last second and interpolates).
-void send_head_poses() {
-    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    if (s < 0) return;
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(kHeadPort);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int sent = 0, tries = 0;
-    int64_t since = mono_ns();
-    while (!g_stop) {
-        vr::TrackedDevicePose_t hp{};
-        vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0.0f, &hp, 1);
-        fht::wire::HeadPose h{};
-        h.magic = fht::wire::kHeadMagic;
-        h.version = 2;
-        h.size = sizeof h;
-        h.timestamp_ns = mono_ns();
-        h.valid = hp.bPoseIsValid ? 1 : 0;
-        const auto& m = hp.mDeviceToAbsoluteTracking.m;
-        h.pose.px = m[0][3], h.pose.py = m[1][3], h.pose.pz = m[2][3];
-        // rotation matrix -> quaternion
-        const float tr = m[0][0] + m[1][1] + m[2][2];
-        float w, x, y, z;
-        if (tr > 0) {
-            const float k = 0.5f / std::sqrt(tr + 1.0f);
-            w = 0.25f / k, x = (m[2][1] - m[1][2]) * k, y = (m[0][2] - m[2][0]) * k, z = (m[1][0] - m[0][1]) * k;
-        } else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) {
-            const float k = 2.0f * std::sqrt(1.0f + m[0][0] - m[1][1] - m[2][2]);
-            w = (m[2][1] - m[1][2]) / k, x = 0.25f * k, y = (m[0][1] + m[1][0]) / k, z = (m[0][2] + m[2][0]) / k;
-        } else if (m[1][1] > m[2][2]) {
-            const float k = 2.0f * std::sqrt(1.0f + m[1][1] - m[0][0] - m[2][2]);
-            w = (m[0][2] - m[2][0]) / k, x = (m[0][1] + m[1][0]) / k, y = 0.25f * k, z = (m[1][2] + m[2][1]) / k;
-        } else {
-            const float k = 2.0f * std::sqrt(1.0f + m[2][2] - m[0][0] - m[1][1]);
-            w = (m[1][0] - m[0][1]) / k, x = (m[0][2] + m[2][0]) / k, y = (m[1][2] + m[2][1]) / k, z = 0.25f * k;
-        }
-        h.pose.qw = w, h.pose.qx = x, h.pose.qy = y, h.pose.qz = z;
-        if (h.valid) sendto(s, &h, sizeof h, 0, reinterpret_cast<sockaddr*>(&a), sizeof a), ++sent;
-        ++tries;
-        if (g_verbose && h.timestamp_ns - since >= 10000000000LL) {
-            log("head poses to the tracker: %d of %d valid in 10 s", sent, tries);
-            sent = tries = 0, since = h.timestamp_ns;
-        }
-        usleep(5000);
-    }
-    close(s);
-}
-
-// The tracker runs only while handpeek does (it uses the cameras and a few cores). Another hand tracker on the same
-// cameras (an earlier install of the one handpeek's is built from) is paused meanwhile and started again after.
-bool g_paused_other = false;
-void start_tracker() {
-    g_paused_other = system("systemctl --user --quiet is-active fht-trackerd.service 2>/dev/null") == 0;
-    if (g_paused_other && system("systemctl --user stop fht-trackerd.service >/dev/null 2>&1") != 0) {}
-    if (system("systemctl --user start handpeek-tracker.service >/dev/null 2>&1") != 0)
-        log("can't start handpeek-tracker.service (reinstall handpeek)");
-}
-void stop_tracker() {
-    if (system("systemctl --user stop handpeek-tracker.service >/dev/null 2>&1") != 0) {}
-    if (g_paused_other && system("systemctl --user start fht-trackerd.service >/dev/null 2>&1") != 0) {}
 }
 
 int open_udp(uint16_t port) {
@@ -449,7 +322,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--register")) return register_app() ? 0 : 1;
         else if (!strcmp(argv[i], "--make-shaders")) {  // the installer runs this, so they are ready before the
             bool made = false;                           // compositor next starts (it loads them when it starts)
-            return ensure_shaders(made) ? 0 : 1;
+            return peek::ensure_shaders(made) ? 0 : 1;
         }
     }
     std::signal(SIGINT, on_signal);
@@ -457,7 +330,7 @@ int main(int argc, char** argv) {
     setvbuf(stderr, nullptr, _IOLBF, 0);
 
     bool made = false;
-    ensure_shaders(made);
+    peek::ensure_shaders(made);
 
     vr::EVRInitError err = vr::VRInitError_None;
     vr::VR_Init(&err, vr::VRApplication_Overlay);
@@ -485,10 +358,10 @@ int main(int argc, char** argv) {
     if (shm == MAP_FAILED) return 1;
     shm->magic = handpeek::kHolesMagic;
 
-    int udp = open_udp(kHandsPort);
-    if (udp < 0) log("can't listen for hands on 127.0.0.1:%d: another program has it", kHandsPort);
-    start_tracker();
-    std::thread head_thread(send_head_poses);
+    int udp = open_udp(peek::kHandsPort);
+    if (udp < 0) log("can't listen for hands on 127.0.0.1:%d: another program has it", peek::kHandsPort);
+    peek::TrackerLink tracker;
+    tracker.start(g_verbose);
 
     const std::string conf = handpeek::config_path();
     handpeek::Settings set;
@@ -868,9 +741,7 @@ int main(int argc, char** argv) {
         usleep(150000);
         ov->DestroyOverlay(panel_ov);
     }
-    g_stop = true;
-    head_thread.join();
-    stop_tracker();
+    tracker.stop();
     vr::VR_Shutdown();
     if (have_vk) vk.destroy();
     log("stopped");

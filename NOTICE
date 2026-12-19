@@ -1,7 +1,7 @@
 handpeek includes code adapted from the following projects.
 
-steam-frame-chroma-key â€” https://github.com/spyjacob/steam-frame-chroma-key
-  Used in: tools/holes/gen_holes_spv.py (the method: patch the SPIR-V of vrcompositor's PC-stream shader, taken
+steam-frame-chroma-key — https://github.com/spyjacob/steam-frame-chroma-key
+  Used in: engine/tools/holes/gen_holes_spv.py (the method: patch the SPIR-V of vrcompositor's PC-stream shader, taken
   from the headset itself, so its alpha lets SteamVR's passthrough show through with
   camera/forceSceneAlphaBlending; see also https://github.com/ValveSoftware/openvr/issues/1926).
   MIT License
@@ -26,14 +26,14 @@ steam-frame-chroma-key â€” https://github.com/spyjacob/steam-frame-chroma-key
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-UmeFrame â€” https://github.com/Minty245/UmeFrame
-  Used as: third_party/umeframe (vendored, see third_party/UMEFRAME_VENDORED.md); handpeek-tracker and
+UmeFrame — https://github.com/Minty245/UmeFrame
+  Used as: engine/third_party/umeframe (vendored, see engine/third_party/UMEFRAME_VENDORED.md); handpeek-tracker and
   libhandpeek_camtap.so are built from it, and its hand packet format and JSON reader are compiled into
   handpeek-holes. Its own third-party parts keep their licences
-  (third_party/umeframe/third_party/*).
-  Modified by handpeek: the copy in third_party/umeframe has changes to the tracker (not-a-hand vote against
+  (engine/third_party/umeframe/third_party/*).
+  Modified by handpeek: the copy in engine/third_party/umeframe has changes to the tracker (not-a-hand vote against
   MediaPipe's joints, contrast-equalised presence check, recording and search options), listed in
-  third_party/UMEFRAME_VENDORED.md. These changes are under the same MIT License.
+  engine/third_party/UMEFRAME_VENDORED.md. These changes are under the same MIT License.
   MIT License
 
   Copyright (c) 2026 UmeFrame contributors
@@ -56,7 +56,7 @@ UmeFrame â€” https://github.com/Minty245/UmeFrame
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-OpenVR SDK â€” https://github.com/ValveSoftware/openvr
+OpenVR SDK — https://github.com/ValveSoftware/openvr
   Used as: headers/openvr.h and the prebuilt openvr_api library (downloaded at build time; the library ships in
   handpeek's release archive, lib/libopenvr_api.so)
   BSD 3-Clause License
@@ -89,8 +89,8 @@ OpenVR SDK â€” https://github.com/ValveSoftware/openvr
   (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
   SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-Vulkan headers â€” https://github.com/KhronosGroup/Vulkan-Headers
-  Used as: third_party/vulkan/include (unchanged), for the Vulkan layer.
+Vulkan headers — https://github.com/KhronosGroup/Vulkan-Headers
+  Used as: engine/third_party/vulkan/include (unchanged), for the Vulkan layer.
   Licensed "Apache-2.0 OR MIT" (SPDX line in each header); handpeek uses them under the MIT License:
 
   Copyright 2015-2026 The Khronos Group Inc.
@@ -113,25 +113,25 @@ Vulkan headers â€” https://github.com/KhronosGroup/Vulkan-Headers
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
 
-Inter â€” https://github.com/rsms/inter
-  Used as: assets/fonts/Inter-Regular.ttf, Inter-SemiBold.ttf (unchanged), the panel's font.
-  SIL Open Font License 1.1 (assets/fonts/Inter-OFL.txt), Copyright (c) 2016 The Inter Project Authors
+Inter — https://github.com/rsms/inter
+  Used as: engine/assets/fonts/Inter-Regular.ttf, Inter-SemiBold.ttf (unchanged), the panel's font.
+  SIL Open Font License 1.1 (engine/assets/fonts/Inter-OFL.txt), Copyright (c) 2016 The Inter Project Authors
 
-stb_truetype â€” https://github.com/nothings/stb
-  Used as: third_party/stb/stb_truetype.h (unchanged), to draw the panel's text.
+stb_truetype — https://github.com/nothings/stb
+  Used as: engine/third_party/stb/stb_truetype.h (unchanged), to draw the panel's text.
   Public domain / MIT, Sean Barrett
 
 handpeek does not include or redistribute any file of SteamVR or SteamOS. The shader variants are generated on
 each headset, from that headset's own files, when handpeek-holes starts.
 
-UmeTrack models â€” https://github.com/facebookresearch/UmeTrack
+UmeTrack models — https://github.com/facebookresearch/UmeTrack
   Copyright (c) Meta Platforms, Inc. and affiliates. Licensed under CC BY-NC 4.0
   (https://creativecommons.org/licenses/by-nc/4.0/; full text in share/handpeek/tracker/models/umetrack/LICENSE).
-  Shipped in share/handpeek/tracker/models/umetrack (repo: assets/tracker/models/umetrack). Changed: exported to
+  Shipped in share/handpeek/tracker/models/umetrack (repo: engine/assets/tracker/models/umetrack). Changed: exported to
   ONNX, split into an image backbone (converted to ncnn, quantised to 8 bits) and the rest, sizing network quantised
   to 8 bits. Non-commercial use only.
 
-MediaPipe hand models â€” https://github.com/google-ai-edge/mediapipe
+MediaPipe hand models — https://github.com/google-ai-edge/mediapipe
   Copyright Google LLC. Apache License 2.0 (full text in share/handpeek/tracker/models/mediapipe/LICENSE).
   Converted to ncnn by UmeFrame.
 

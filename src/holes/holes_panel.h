@@ -5,8 +5,8 @@
 #include <string>
 #include <vector>
 
-#include "holes/ui_paint.h"
-#include "overlay/panel.h"
+#include "overlay/settings.h"
+#include "ui/ui_paint.h"
 
 namespace handpeek {
 
