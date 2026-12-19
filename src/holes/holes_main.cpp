@@ -236,25 +236,33 @@ struct Hand {
 handpeek::SpotMemory g_spots;
 
 // Not-a-hand spots, learned while running (no setup): a lamp, a window's light or a reflection that the tracker
-// keeps finding as a hand stays at the same place in the room. Where a find's check has said "surely not a hand"
+// keeps finding as a hand stays in the same direction from the head (the tracker puts it at varying depths
+// along that line: one lamp gave finds 40-70 cm away, 25-50 cm apart). Where a find's check has said "surely not a hand"
 // (smoothed < kNotHand) for kNotHandNs, that spot is remembered for kSpotKeepNs (renewed while it happens again):
-// a find within kSpotM of it is shown only on a high check, not on the weaker proofs (found again where a hand
+// a find within kSpotDeg of that direction (seen from where the head is now) is shown only on a high check, not on the weaker proofs (found again where a hand
 // was, stays put), and a hole shown there on those proofs is taken away. A real hand there still gets its hole
 // on its check, and once it has checked high for kSpotClearNs it clears the spot. A hole shown on a high check
 // that then says "surely not a hand" for kNotHandCheckedNs is taken away too.
 // Tried offline: in a game, 12 of 13 such cases were one lamp-lit spot (about 66 s of false holes, down to about
-// 1 s each); on two room recordings, real hands kept their holes (0.2 s lost in 100 s).
-struct NotHandSpot { V3 p; int64_t ns; };
+// 1 s each); on two room recordings, real hands kept their holes (0.2 s lost in 100 s; none with directions).
+struct NotHandSpot { V3 dir; int64_t ns; };  // unit direction in the room, from the head
 std::vector<NotHandSpot> g_not_hand;
 constexpr float kNotHand = 0.15f;
 constexpr int64_t kNotHandNs = 1000000000LL, kNotHandCheckedNs = 1500000000LL, kSpotKeepNs = 300000000000LL, kSpotClearNs = 2000000000LL;
-constexpr float kSpotM = 0.25f;
+constexpr float kSpotCos = 0.98481f;  // cos(kSpotDeg = 10 degrees)
 constexpr size_t kMaxSpots = 16;
-bool near_not_hand(const V3& w) {
-    for (const auto& z : g_not_hand) {
-        const V3 d{w.x - z.p.x, w.y - z.p.y, w.z - z.p.z};
-        if (d.x * d.x + d.y * d.y + d.z * d.z < kSpotM * kSpotM) return true;
-    }
+V3 dir_from(const V3& eye, const V3& w) {
+    V3 d{w.x - eye.x, w.y - eye.y, w.z - eye.z};
+    const float n = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    if (n < 1e-4f) return {0, 0, 0};
+    return {d.x / n, d.y / n, d.z / n};
+}
+bool spot_has(const NotHandSpot& z, const V3& dir) {
+    return z.dir.x * dir.x + z.dir.y * dir.y + z.dir.z * dir.z > kSpotCos;
+}
+bool near_not_hand(const V3& dir) {
+    for (const auto& z : g_not_hand)
+        if (spot_has(z, dir)) return true;
     return false;
 }
 constexpr int64_t kRunGapNs = 120000000;
@@ -603,6 +611,8 @@ int main(int argc, char** argv) {
             packets_seen_ns = now;
             const bool room = p.flags & fht::wire::kRoomSpace;
             if (!room && !hp.bPoseIsValid) continue;
+            const auto& hm = hp.mDeviceToAbsoluteTracking.m;
+            const V3 eye{hm[0][3], hm[1][3], hm[2][3]};  // the head, in the room
             for (int k = 0; k < 2; ++k) {
                 const auto& h = p.hands[k];
                 if (!h.tracked) continue;
@@ -622,7 +632,7 @@ int main(int argc, char** argv) {
                     const bool same = hv.hole_on && now - hv.hole_ns <= kKnownNs &&
                                       dh.x * dh.x + dh.y * dh.y + dh.z * dh.z < kRefindM * kRefindM;
                     end_run(hv);
-                    hv.run_ns = now, hv.confirmed = same && !near_not_hand(world);
+                    hv.run_ns = now, hv.confirmed = same && !near_not_hand(dir_from(eye, world));
                     hv.low_ns = hv.good_ns = 0;
                     hv.stats.start(h.side == 1 ? 1 : 0, now, g_spots);
                     hv.by = hv.confirmed ? 'k' : 0;
@@ -644,18 +654,18 @@ int main(int argc, char** argv) {
                 // follows it, even when its check falls: real hands score low at the edge of the cameras' view
                 // (resting on an armrest), and false finds rarely get this far.
                 const float pres = hv.stats.presence(), jit = hv.stats.jitter();
-                bool not_hand_spot = near_not_hand(world);
+                const V3 dir = dir_from(eye, world);
+                bool not_hand_spot = near_not_hand(dir);
                 if (hv.stats.checked() && pres >= 0 && pres < kNotHand) {
                     if (!hv.low_ns) hv.low_ns = now;
                     if (now - hv.low_ns >= kNotHandNs) {
                         bool known = false;
                         for (auto& z : g_not_hand) {
-                            const V3 d{world.x - z.p.x, world.y - z.p.y, world.z - z.p.z};
-                            if (d.x * d.x + d.y * d.y + d.z * d.z < kSpotM * kSpotM) { z.ns = now, known = true; break; }
+                            if (spot_has(z, dir)) { z.ns = now, known = true; break; }
                         }
                         if (!known) {
                             if (g_not_hand.size() >= kMaxSpots) g_not_hand.erase(g_not_hand.begin());
-                            g_not_hand.push_back({world, now});
+                            g_not_hand.push_back({dir, now});
                             log("not-a-hand spot %zu learned at (%+.2f %+.2f %+.2f)", g_not_hand.size(), world.x, world.y, world.z);
                         }
                         not_hand_spot = true;
@@ -674,10 +684,9 @@ int main(int argc, char** argv) {
                     if (!hv.good_ns) hv.good_ns = now;
                     if (not_hand_spot && now - hv.good_ns >= kSpotClearNs) {
                         const size_t n0 = g_not_hand.size();
-                        g_not_hand.erase(std::remove_if(g_not_hand.begin(), g_not_hand.end(), [&](const NotHandSpot& z) {
-                            const V3 d{world.x - z.p.x, world.y - z.p.y, world.z - z.p.z};
-                            return d.x * d.x + d.y * d.y + d.z * d.z < kSpotM * kSpotM;
-                        }), g_not_hand.end());
+                        g_not_hand.erase(std::remove_if(g_not_hand.begin(), g_not_hand.end(),
+                                                        [&](const NotHandSpot& z) { return spot_has(z, dir); }),
+                                         g_not_hand.end());
                         if (g_not_hand.size() != n0) log("not-a-hand spot cleared: a hand checked high there");
                         not_hand_spot = false;
                     }
