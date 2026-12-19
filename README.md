@@ -1,13 +1,19 @@
 # handpeek for Steam Frame
 
-See your real hands — and the keyboard, mouse or HOTAS under them — while you play a PC VR game streamed to the
+See your real hands â€” and the keyboard, mouse or HOTAS under them â€” while you play a PC VR game streamed to the
 **Steam Frame**. handpeek cuts a soft round hole around each hand in the game picture, and the headset's own
 passthrough (Valve's camera image, in colour, with no distortion or lag of its own) shows through it.
 
-Made for sim rigs (Star Citizen, flight and racing sims): hands at 10–70 cm, seen through two circles that follow
+Made for sim rigs (Star Citizen, flight and racing sims): hands at 10â€“70 cm, seen through two circles that follow
 them, and the rest of the view stays the game.
 
 > Unofficial. Not affiliated with or endorsed by Valve.
+
+> [!CAUTION]
+> **Known Steam Frame bug (SteamOS 0.5.11, not handpeek): the right hand is tracked less well than the left.**
+> SteamOS gives a copy of the upper *left* tracking camera's picture where the upper *right* camera's should be,
+> so your right hand is seen by 2 cameras instead of 3. It happens with every app that uses the Frame's cameras,
+> and a factory reset doesn't fix it. handpeek ignores the copy. Reported to Valve: [SteamOS #3227](https://github.com/ValveSoftware/SteamOS/issues/3227). Details: [Known issue](#known-issue-the-right-hand-is-tracked-less-well-steamos-0511).
 
 > [!WARNING]
 > **Steam Frame only.** handpeek works inside the Steam Frame's own SteamVR compositor (SteamOS on the headset),
@@ -46,24 +52,41 @@ after the first install.
 ## Use
 
 1. Start SteamVR on the PC, so the headset shows the PC stream.
-2. In the headset's menu bar: **+ › Launch a program › Handpeek**.
+2. In the headset's menu bar: **+ â€º Launch a program â€º Handpeek**.
 3. Its panel appears in the bar. Everything you change there applies at once:
 
    <img src="docs/panel.png" alt="The Handpeek panel in the SteamVR dashboard" width="420">
 
-   - **PC link / Camera / hands** — status at a glance (green: fine, yellow: reconnecting, red: needs you)
-   - **Holes** — on / off
-   - **Left hand / Both hands / Right hand** — which hands get a hole
-   - **Size** — hole size at the hand (cm)
-   - **Edge fade** — how soft the edge is
-   - **Inward** / **Height** — move both holes toward the nose / up, to sit them on your hands
-   - **Depth** — how strongly the holes follow your hands in depth
-   - **Opacity** — how much of the passthrough shows in the hole
-   - **Show after** — how long a hand must be seen before its hole opens (filters out false detections)
-   - **Hold when lost** — how long a hole stays where a hand was when the tracker loses it
-   - **Quit Handpeek** — stops it; the holes close.
+   - **PC link / Camera / hands** â€” status at a glance (green: fine, yellow: reconnecting, red: needs you)
+   - **Holes** â€” on / off
+   - **Left hand / Both hands / Right hand** â€” which hands get a hole
+   - **Size** â€” hole size at the hand (cm)
+   - **Edge fade** â€” how soft the edge is
+   - **Inward** / **Height** â€” move both holes toward the nose / up, to sit them on your hands
+   - **Depth** â€” how strongly the holes follow your hands in depth
+   - **Opacity** â€” how much of the passthrough shows in the hole
+   - **Show after** â€” how long a hand must be seen before its hole opens (filters out false detections)
+   - **Hold when lost** â€” how long a hole stays where a hand was when the tracker loses it
+   - **Quit Handpeek** â€” stops it; the holes close.
+   - **SteamVR on the PC** â€” SteamVR's state on the PC, with **Start** or **Restart**, when
+     [vrboot](https://github.com/ppeau/vrboot) is set up (optional, see below)
 
 Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
+
+## Start or restart SteamVR on the PC from the headset (optional)
+
+When the PC stream doesn't come back, or SteamVR isn't started on the PC, handpeek can start or restart it for you
+with [vrboot](https://github.com/ppeau/vrboot), a small free app (also by ppeau) with a part on the PC and a part on
+the Frame. handpeek works the same without it.
+
+1. In handpeek's panel, under *Quit Handpeek*: **Set up**. handpeek installs vrboot's Frame part (in your user
+   folder, no sudo).
+2. On the PC: install vrboot (one PowerShell command, see [its README](https://github.com/ppeau/vrboot#install)),
+   then in its menu next to the clock, allow it through Windows Firewall and choose **Pair a Steam Frame**.
+3. In handpeek's panel: **Pair**, and type the code shown on the PC.
+
+From then on, the card shows SteamVR's state on the PC: **Start** when it is stopped, **Restart** when it runs (tap
+twice). Windows PCs only.
 
 ## How it works
 
@@ -84,6 +107,26 @@ Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
 
 **After a SteamOS / SteamVR update** the compositor's shaders may change. If handpeek does not recognise them,
 the layer leaves them untouched: you get the normal picture, without holes, until handpeek is updated.
+
+## Known issue: the right hand is tracked less well (SteamOS 0.5.11)
+
+The Frame has four tracking cameras: two on the sides (`slam_left`, `slam_right`) and two on top (`upper_left`,
+`upper_right`). On SteamOS 0.5.11, SteamVR's camera service (not handpeek) gives **a copy of the upper left
+camera's picture** where the upper right camera's should be:
+
+- It opens `upper_right` on its own video node (its log says `TrackingCameraInit: index: 3. video device:
+  /dev/video7`), but every frame there is byte for byte the same as `upper_left`'s on `/dev/video6`, noise included.
+- Covering the upper right lens with a hand changes nothing on `/dev/video7`: it keeps showing the left side of the
+  room, the same as `/dev/video6`.
+- Others see the same: [QuestLHSync #100](https://github.com/CreoleVR/QuestLHSync/issues/100) (since a SteamVR
+  update; a factory reset doesn't help).
+
+So the left hand can be seen by three cameras and the right hand only by two. handpeek's tracker ignores the copy (it
+would be the left camera's picture placed as the right camera). When Valve routes the upper right camera again, the
+tracker will use it.
+
+Reported to Valve on 2026-12-19: [ValveSoftware/SteamOS #3227](https://github.com/ValveSoftware/SteamOS/issues/3227). Beware of "fixes" posted in comments that ask you to paste
+a command into PowerShell: one going around runs a remote script.
 
 ## Turn off / uninstall
 
@@ -130,4 +173,4 @@ Full notices in [NOTICE](NOTICE).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT â€” see [LICENSE](LICENSE).
