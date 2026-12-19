@@ -9,6 +9,12 @@ them, and the rest of the view stays the game.
 
 > Unofficial. Not affiliated with or endorsed by Valve.
 
+> [!CAUTION]
+> **Known Steam Frame bug (SteamOS 0.5.11, not handpeek): the right hand is tracked less well than the left.**
+> SteamOS gives a copy of the upper *left* tracking camera's picture where the upper *right* camera's should be,
+> so your right hand is seen by 2 cameras instead of 3. It happens with every app that uses the Frame's cameras,
+> and a factory reset doesn't fix it. handpeek ignores the copy; an update that copes better with it is being tested. Details: [Known issue](#known-issue-the-right-hand-is-tracked-less-well-steamos-0511).
+
 > [!WARNING]
 > **Steam Frame only.** handpeek works inside the Steam Frame's own SteamVR compositor (SteamOS on the headset),
 > uses the Frame's camera passthrough, and tracks your hands with the Frame's own cameras. It does not
@@ -84,6 +90,26 @@ Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
 
 **After a SteamOS / SteamVR update** the compositor's shaders may change. If handpeek does not recognise them,
 the layer leaves them untouched: you get the normal picture, without holes, until handpeek is updated.
+
+## Known issue: the right hand is tracked less well (SteamOS 0.5.11)
+
+The Frame has four tracking cameras: two on the sides (`slam_left`, `slam_right`) and two on top (`upper_left`,
+`upper_right`). On SteamOS 0.5.11, SteamVR's camera service (not handpeek) gives **a copy of the upper left
+camera's picture** where the upper right camera's should be:
+
+- It opens `upper_right` on its own video node (its log says `TrackingCameraInit: index: 3. video device:
+  /dev/video7`), but every frame there is byte for byte the same as `upper_left`'s on `/dev/video6`, noise included.
+- In the headset's camera graph, the upper right sensor (`og0ve10 5-003e`) has no route to any receiver: both upper
+  video nodes are fed by the upper left sensor.
+- Others see the same: [QuestLHSync #100](https://github.com/CreoleVR/QuestLHSync/issues/100) (since a SteamVR
+  update; a factory reset doesn't help).
+
+So the left hand can be seen by three cameras and the right hand only by two. handpeek's tracker ignores the copy (it
+would be the left camera's picture placed as the right camera). When Valve routes the upper right camera again, the
+tracker will use it.
+
+Not reported on Valve's public trackers yet (2026-12-19). Beware of "fixes" posted in comments that ask you to paste
+a command into PowerShell: one going around runs a remote script.
 
 ## Turn off / uninstall
 
