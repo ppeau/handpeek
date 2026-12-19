@@ -37,14 +37,6 @@ public:
         const float m = 40;
         float base = 92;
         f.bold.draw(c_, m, base, "HANDPEEK", 52, kWhite);
-        // "for Steam Frame" over "by NonameVR", the two lines together as tall as HANDPEEK's capitals
-        {
-            const float tall = f.bold.cap_height(52), per = f.regular.cap_height(100) / 100;
-            const float size = tall / (2.5f * per), cap = per * size;
-            const float x2 = m + f.bold.width("HANDPEEK", 52) + 18;
-            f.regular.draw(c_, x2, base - tall + cap, "for Steam Frame", size, kAccent);
-            f.regular.draw(c_, x2, base, "by NonameVR", size, kMuted);
-        }
 
         // status chips
         float x = m;
@@ -52,11 +44,20 @@ public:
         const Rgba red{255, 107, 107, 255}, amber{229, 179, 59, 255}, green{89, 191, 64, 255};
         x = chip(x, cy, "PC link", st.link == 0 ? green : st.link == 1 ? amber : red, st.link == 2 ? red : kText);
         x = chip(x, cy, st.camera ? "Camera" : "Camera off", st.camera ? green : red, st.camera ? kText : red);
-        const std::string hands = !st.tracker      ? "Hand tracker off"
+        const std::string hands = !st.tracker      ? "Tracker off"
                                   : st.hands == 0 ? "No hands"
                                   : st.hands == 1 ? "1 hand"
                                                   : std::to_string(st.hands) + " hands";
         hand_chip(x, cy, hands, !st.tracker ? red : st.hands ? kText : kMuted);
+        // "for Steam Frame" over "by NonameVR", at the right of the status chips, as tall as HANDPEEK's capitals
+        {
+            const float tall = f.bold.cap_height(52), per = f.regular.cap_height(100) / 100;
+            const float size = tall / (2.5f * per), cap = per * size;
+            const float top = cy + (56 - tall) / 2;
+            const std::string l1 = "for Steam Frame", l2 = "by NonameVR";
+            f.regular.draw(c_, kW - m - f.regular.width(l1, size), top + cap, l1, size, kAccent);
+            f.regular.draw(c_, kW - m - f.regular.width(l2, size), top + tall, l2, size, kMuted);
+        }
 
         // holes switch card, with which hands get a hole
         const float cardy = 200, toph = 120, cardh = 214;
