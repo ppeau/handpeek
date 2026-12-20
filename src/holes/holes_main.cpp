@@ -399,6 +399,44 @@ bool write_png(const std::string& path, const uint8_t* rgba, int w, int h) {
 }
 
 // The PC stream is there right now: the compositor layer drew it with handpeek's shader in the last 1.5 s.
+// "Start with SteamVR" (off unless the user turns it on in the panel): a user service that starts Handpeek once each
+// time SteamVR starts. Closing Handpeek keeps it closed until SteamVR starts again.
+std::string autostart_unit() {
+    const char* h = getenv("HOME");
+    return std::string(h ? h : "/home/steamos") + "/.config/systemd/user/handpeek-autostart.service";
+}
+bool autostart_on() {
+    return access(autostart_unit().c_str(), F_OK) == 0 &&
+           system("/usr/bin/systemctl --user -q is-enabled handpeek-autostart.service 2>/dev/null") == 0;
+}
+bool set_autostart(bool on) {
+    const std::string unit = autostart_unit();
+    if (!on) {
+        system("/usr/bin/systemctl --user disable --now handpeek-autostart.service >/dev/null 2>&1");
+        unlink(unit.c_str());
+        system("/usr/bin/systemctl --user daemon-reload >/dev/null 2>&1");
+        log("Start with SteamVR: off");
+        return true;
+    }
+    const std::string dir = unit.substr(0, unit.rfind('/'));
+    system(("/usr/bin/mkdir -p '" + dir + "'").c_str());
+    FILE* f = fopen(unit.c_str(), "w");
+    if (!f) return false;
+    // Once per SteamVR start (a new compositor): not again after the user closes Handpeek in the same session.
+    fprintf(f,
+            "[Unit]\nDescription=Start Handpeek with SteamVR (turned on in Handpeek's panel)\n\n"
+            "[Service]\nExecStart=/bin/sh -c 'last=; while :; do p=$$(pgrep -x vrcompositor | head -n1); "
+            "if [ -n \"$$p\" ] && [ \"$$p\" != \"$$last\" ]; then last=$$p; sleep 5; "
+            "systemctl --user -q is-active handpeek-holes.service || /usr/bin/systemd-run --user --unit=handpeek-holes "
+            "--collect --setenv=HANDPEEK_RELAUNCHED=1 %%h/.local/share/handpeek/current/bin/handpeek-holes; fi; sleep 3; done'\n"
+            "Restart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n");
+    fclose(f);
+    const int r = system("/usr/bin/systemctl --user daemon-reload && /usr/bin/systemctl --user enable --now "
+                         "handpeek-autostart.service >/dev/null 2>&1");
+    log("Start with SteamVR: on%s", r == 0 ? "" : " (could not enable the service)");
+    return r == 0;
+}
+
 bool stream_live(int64_t now) {
     static const handpeek::HolesBeat* b = nullptr;
     if (!b) {
@@ -452,7 +490,7 @@ int main(int argc, char** argv) {
     bool made = false;
     peek::ensure_shaders(made);
 
-    // Relaunched after a SteamVR restart: SteamVR may need a little time before it accepts apps.
+    // Started by "Start with SteamVR" right after SteamVR: it may need a little time before it accepts apps.
     const bool relaunched = getenv("HANDPEEK_RELAUNCHED") != nullptr;
     unsetenv("HANDPEEK_RELAUNCHED");
     vr::EVRInitError err = vr::VRInitError_None;
@@ -465,8 +503,7 @@ int main(int argc, char** argv) {
         log("SteamVR not reachable: %s", vr::VR_GetVRInitErrorAsEnglishDescription(err));
         return 1;
     }
-    if (relaunched) log("SteamVR is back: running again");
-    const int compositor_pid = find_process("vrcompositor");  // a new one means SteamVR restarted
+    if (relaunched) log("started with SteamVR");
     alpha_blending_on();
     if (made) log("new compositor shaders: SteamVR must restart once for them");
 
@@ -529,6 +566,8 @@ int main(int argc, char** argv) {
             ov->SetOverlayInputMethod(panel_ov, vr::VROverlayInputMethod_Mouse);
             vr::HmdVector2_t scale{static_cast<float>(handpeek::HolesPanel::kW), static_cast<float>(handpeek::HolesPanel::kH)};
             ov->SetOverlayMouseScale(panel_ov, &scale);
+            // "Close" in the panel's menu in the dashboard's bar (like app windows): sends VREvent_OverlayClosed.
+            ov->SetOverlayFlag(panel_ov, vr::VROverlayFlags_EnableControlBarClose, true);
             show_icon(Dot::Orange);  // until the first status check
         } else {
             log("can't add the dashboard panel");
@@ -566,7 +605,7 @@ int main(int argc, char** argv) {
     FILE* rec = record_path ? std::fopen(record_path, "wb") : nullptr;
     if (record_path) log(rec ? "recording tracker packets to %s" : "cannot record to %s", record_path);
     int64_t last_log = mono_ns(), packets = 0, loops = 0, packets_seen_ns = 0;
-    bool steamvr_quit = false;  // SteamVR stopped (not the user): come back with it
+    bool autostart = autostart_on();  // "Start with SteamVR"
     while (!g_stop) {
         const int64_t now = mono_ns();
         if (now - last_log > 1000000000LL) {
@@ -584,10 +623,14 @@ int main(int argc, char** argv) {
         while (vr::VRSystem()->PollNextEvent(&ev, sizeof(ev)))
             if (ev.eventType == vr::VREvent_Quit) {
                 vr::VRSystem()->AcknowledgeQuit_Exiting();
-                steamvr_quit = true;
                 g_stop = true;
             }
         while (panel_ov != vr::k_ulOverlayHandleInvalid && ov->PollNextOverlayEvent(panel_ov, &ev, sizeof(ev))) {
+            if (ev.eventType == vr::VREvent_OverlayClosed) {  // "Close" in the bar: the same as Quit Handpeek
+                log("closed from the dashboard's bar");
+                g_stop = true;
+                continue;
+            }
             if (ev.eventType != vr::VREvent_MouseButtonDown) continue;
             const int x = static_cast<int>(ev.data.mouse.x), y = handpeek::HolesPanel::kH - static_cast<int>(ev.data.mouse.y);
             using A = handpeek::HoleAction;
@@ -621,7 +664,8 @@ int main(int argc, char** argv) {
                 case A::UpUp: tune.up += 5, tune_changed = true; break;
                 case A::DepthDown: tune.depth = std::max(0, tune.depth - 25), tune_changed = true; break;
                 case A::DepthUp: tune.depth = std::min(1000, tune.depth + 25), tune_changed = true; break;
-                case A::Quit: g_stop = true, steamvr_quit = false; break;
+                case A::Quit: g_stop = true; break;
+                case A::Autostart: set_autostart(!autostart), autostart = autostart_on(), panel_dirty = true; break;
                 case A::PcStart: vrboot.request("start"); break;
                 case A::PcRestart:  // two taps within 5 s
                     if (restart_armed_until > now) vrboot.request("restart"), restart_armed_until = 0;
@@ -632,7 +676,7 @@ int main(int argc, char** argv) {
                 case A::None: break;
             }
             if (a == A::PcStart || a == A::PcRestart || a == A::PcSetup || a == A::PcPair) panel_dirty = true;
-            if (a == A::None || a == A::Quit || a == A::PcStart || a == A::PcRestart || a == A::PcSetup || a == A::PcPair) continue;
+            if (a == A::None || a == A::Quit || a == A::Autostart || a == A::PcStart || a == A::PcRestart || a == A::PcSetup || a == A::PcPair) continue;
             if (tune_changed) {
                 save_tuning(tune_path, tune);
                 tune_mtime = handpeek::file_mtime_ns(tune_path);
@@ -710,7 +754,7 @@ int main(int argc, char** argv) {
             handpeek::PcCard pc;
             pc.installed = pc_status.installed, pc.setting_up = pc_status.setting_up, pc.state = pc_status.state;
             pc.restart_armed = restart_left_shown;
-            const handpeek::Canvas& c = panel.draw(set, tune.inward, tune.up, tune.depth, status, pc);
+            const handpeek::Canvas& c = panel.draw(set, tune.inward, tune.up, tune.depth, status, pc, autostart);
             vk.upload(panel_tex, c.data(), handpeek::HolesPanel::kW, handpeek::HolesPanel::kH, ov, panel_ov);
             panel_dirty = false;
         }
@@ -928,23 +972,6 @@ int main(int argc, char** argv) {
     alpha_blending_off();
     vr::VR_Shutdown();
     if (have_vk) vk.destroy();
-    if (steamvr_quit && !g_signalled) {
-        // SteamVR is restarting (or stopping): wait for a new compositor, then start again.
-        // Quitting from the panel, or stopping the service, ends here instead.
-        log("SteamVR stopped: waiting for it to come back");
-        for (;;) {
-            const int pid = find_process("vrcompositor");
-            if (g_signalled || (pid != 0 && pid != compositor_pid)) break;
-            sleep(1);
-        }
-        if (!g_signalled) {
-            sleep(3);
-            setenv("HANDPEEK_RELAUNCHED", "1", 1);
-            execv("/proc/self/exe", argv);
-            log("can't start again: %s", strerror(errno));
-            return 1;
-        }
-    }
     log("stopped");
     return 0;
 }

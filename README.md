@@ -69,7 +69,10 @@ first install. The one SteamVR setting handpeek uses is on only while handpeek r
    - **Opacity** — how much of the passthrough shows in the hole
    - **Show after** — how long a hand must be seen before its hole opens (filters out false detections)
    - **Hold when lost** — how long a hole stays where a hand was when the tracker loses it
-   - **Quit Handpeek** — stops it; the holes close, and it stays off until you start it again.
+   - **Quit Handpeek** — stops it; the holes close, and it stays off until you start it again. **Close** in its
+     menu in the bar (tap its icon) does the same.
+   - **Start with SteamVR** — off at first. On, Handpeek starts each time SteamVR starts on the headset, and comes
+     back after SteamVR restarts; if you quit it, it stays off until SteamVR starts again.
    - **SteamVR on the PC** — SteamVR's state on the PC, with **Start** or **Restart**, when
      [vrboot](https://github.com/ppeau/vrboot) is set up (optional, see below)
 
@@ -81,8 +84,6 @@ Handpeek's icon in the dashboard's bar shows its state with a square like SteamV
 - **Orange:** the PC stream is reconnecting (or the headset was just put back on).
 - **Red:** no PC stream for 3 s while you wear the headset. The holes only work in it.
 - **No square:** the holes are turned off.
-
-If SteamVR restarts on the headset while Handpeek runs, Handpeek waits for it and comes back on its own.
 
 Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
 

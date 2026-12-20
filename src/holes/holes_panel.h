@@ -12,7 +12,7 @@ namespace handpeek {
 
 enum class HoleAction { None, Toggle, SizeDown, SizeUp, FeatherDown, FeatherUp, InDown, InUp, UpDown, UpUp, DepthDown,
                         DepthUp, OpacityDown, OpacityUp, ShowDown, ShowUp, HoldDown, HoldUp, HandsLeft, HandsBoth, HandsRight, Quit,
-                        PcStart, PcRestart, PcPair, PcSetup };
+                        Autostart, PcStart, PcRestart, PcPair, PcSetup };
 
 struct HoleStatus {
     int hands = 0;         // hands seen right now
@@ -31,7 +31,7 @@ struct PcCard {
 
 class HolesPanel {
 public:
-    static constexpr int kW = 900, kH = 1430;
+    static constexpr int kW = 900, kH = 1530;
 
     // The icon in the dashboard's bottom bar, drawn like SteamVR's own (measured on the headset): a grey glyph, no
     // background, and a status square in the lower right corner with a transparent gap around it and a small glyph
@@ -67,7 +67,9 @@ public:
     // inward: how far each eye's hole is moved toward the nose (thousandths of the picture);
     // up: how far the holes are moved up (thousandths of the picture).
     // depth: % of the real eye spacing used to place each eye's hole.
-    const Canvas& draw(const Settings& s, int inward, int up, int depth, const HoleStatus& st, const PcCard& pc) {
+    // autostart: "Start with SteamVR" is on.
+    const Canvas& draw(const Settings& s, int inward, int up, int depth, const HoleStatus& st, const PcCard& pc,
+                       bool autostart) {
         hits_.clear();
         const UiFonts& f = UiFonts::get();
         c_.fill(0, 0, kW, kH, kBg);
@@ -142,14 +144,23 @@ public:
         hits_.push_back({static_cast<int>(m), static_cast<int>(qy), static_cast<int>(kW - 2 * m), static_cast<int>(qh),
                          HoleAction::Quit});
 
-        pc_card(m, qy + qh + 16, kW - 2 * m, 124, pc, st.link == 0);
+        // "Start with SteamVR": off unless the user turns it on
+        const float ay = qy + qh + 16, ah = 84;
+        paint::rrect(c_, m, ay, kW - 2 * m, ah, 20, kCard);
+        f.bold.draw(c_, m + 32, ay + ah / 2 + f.bold.cap_height(30) / 2, "Start with SteamVR", 30, kWhite);
+        toggle(kW - m - 28 - 104, ay + (ah - 58) / 2, autostart);
+        hits_.push_back({static_cast<int>(m), static_cast<int>(ay), static_cast<int>(kW - 2 * m), static_cast<int>(ah),
+                         HoleAction::Autostart});
+
+        const float py = ay + ah + 16;
+        pc_card(m, py, kW - 2 * m, 124, pc, st.link == 0);
 
         // what is wrong, if anything (most important first)
         const char* warn = st.link == 2  ? "Not connected to SteamVR on the PC"
                            : !st.camera  ? "Camera off: turn it on in SteamVR settings"
                            : !st.tracker ? "Hand tracker not running"
                                          : nullptr;
-        if (warn) f.regular.draw(c_, m, qy + qh + 16 + 124 + 52, warn, 28, red);
+        if (warn) f.regular.draw(c_, m, py + 124 + 52, warn, 28, red);
         return c_;
     }
 

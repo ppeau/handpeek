@@ -34,6 +34,9 @@ if [ "${1:-}" = "--uninstall" ]; then
   # Quitting handpeek closes the holes, stops its tracker, starts again a tracker it paused, and turns the setting
   # back off if it turned it on.
   systemctl --user stop handpeek-holes.service handpeek-tracker.service >/dev/null 2>&1 || true
+  # "Start with SteamVR", if the user turned it on in the panel
+  systemctl --user disable --now handpeek-autostart.service >/dev/null 2>&1 || true
+  rm -f "${HOME}/.config/systemd/user/handpeek-autostart.service"
   if old_handpeek; then mkdir -p "$(dirname "$MARK")"; touch "$MARK"; fi
   if pgrep -x vrserver >/dev/null 2>&1; then
     if [ -f "$MARK" ]; then
@@ -167,7 +170,8 @@ if [ -x "$PREFIX/current/bin/handpeek-holes" ]; then
     || say "warning: could not make the shader variants (SteamVR update?): the holes stay off"
 fi
 
-# "Handpeek" in the Frame's "Launch a program" menu (SteamOS desktop entry): the user starts it from there.
+# "Handpeek" in the Frame's "Launch a program" menu (SteamOS desktop entry): the user starts it from there. It also
+# starts with SteamVR only if the user turns on "Start with SteamVR" in its panel (off by default).
 mkdir -p "${HOME}/.local/share/applications"
 cat > "${HOME}/.local/share/applications/handpeek.desktop" <<EOF
 [Desktop Entry]
