@@ -236,6 +236,31 @@ void end_run(Hand& hv) {
 
 }  // namespace
 
+// SteamVR's camera/forceSceneAlphaBlending draws the passthrough wherever the stream's alpha is below 1: that is
+// how the holes show. It also keeps the headset computing the passthrough depth mesh all the time (about 3 W
+// measured on a Frame), so handpeek turns it on only while it runs, and off when it quits. The mark file says
+// handpeek turned it on: it is never turned off when something else did. Both take effect without restarting
+// SteamVR (in about half a minute).
+std::string alpha_mark() { return home() + "/.config/handpeek/alpha-blending-on"; }
+
+void alpha_blending_on() {
+    vr::EVRSettingsError se = vr::VRSettingsError_None;
+    const bool on = vr::VRSettings()->GetBool("camera", "forceSceneAlphaBlending", &se);
+    if (on && se == vr::VRSettingsError_None) return;
+    mkdir((home() + "/.config/handpeek").c_str(), 0755);
+    if (FILE* f = fopen(alpha_mark().c_str(), "w")) fclose(f);
+    vr::VRSettings()->SetBool("camera", "forceSceneAlphaBlending", true, &se);
+    log("turned on camera/forceSceneAlphaBlending (%d)", se);
+}
+
+void alpha_blending_off() {
+    if (access(alpha_mark().c_str(), F_OK) != 0) return;
+    vr::EVRSettingsError se = vr::VRSettingsError_None;
+    vr::VRSettings()->SetBool("camera", "forceSceneAlphaBlending", false, &se);
+    if (se == vr::VRSettingsError_None) unlink(alpha_mark().c_str());
+    log("turned off camera/forceSceneAlphaBlending (%d)", se);
+}
+
 // The SteamVR app the user starts from the menu (not started automatically).
 constexpr const char* kAppKey = "handpeek.holes";
 bool register_app() {
@@ -265,6 +290,21 @@ bool register_app() {
     log("registered %s (%s): %s", kAppKey, manifest.c_str(), vr::VRApplications()->GetApplicationsErrorNameFromEnum(ae));
     vr::VR_Shutdown();
     return ae == vr::VRApplicationError_None;
+}
+
+// For the uninstall: SteamVR forgets the app, and the setting goes back off if handpeek turned it on.
+bool unregister_app() {
+    vr::EVRInitError err = vr::VRInitError_None;
+    vr::VR_Init(&err, vr::VRApplication_Utility);
+    if (err != vr::VRInitError_None) {
+        log("SteamVR not reachable: %s", vr::VR_GetVRInitErrorAsEnglishDescription(err));
+        return false;
+    }
+    alpha_blending_off();
+    vr::VRApplications()->RemoveApplicationManifest((home() + "/.local/share/handpeek/handpeek.vrmanifest").c_str());
+    log("unregistered %s", kAppKey);
+    vr::VR_Shutdown();
+    return true;
 }
 
 std::vector<uint8_t> make_icon(int n) {
@@ -321,6 +361,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--predict") && i + 1 < argc) predict_s = static_cast<float>(atof(argv[++i]));
         else if (!strcmp(argv[i], "--record") && i + 1 < argc) record_path = argv[++i];
         else if (!strcmp(argv[i], "--register")) return register_app() ? 0 : 1;
+        else if (!strcmp(argv[i], "--unregister")) return unregister_app() ? 0 : 1;
         else if (!strcmp(argv[i], "--make-shaders")) {  // the installer runs this, so they are ready before the
             bool made = false;                           // compositor next starts (it loads them when it starts)
             return peek::ensure_shaders(made) ? 0 : 1;
@@ -339,11 +380,7 @@ int main(int argc, char** argv) {
         log("SteamVR not reachable: %s", vr::VR_GetVRInitErrorAsEnglishDescription(err));
         return 1;
     }
-    vr::EVRSettingsError se = vr::VRSettingsError_None;
-    if (!vr::VRSettings()->GetBool("camera", "forceSceneAlphaBlending", &se) || se != vr::VRSettingsError_None) {
-        vr::VRSettings()->SetBool("camera", "forceSceneAlphaBlending", true, &se);
-        log("turned on camera/forceSceneAlphaBlending (%d): SteamVR must restart once", se);
-    }
+    alpha_blending_on();
     if (made) log("new compositor shaders: SteamVR must restart once for them");
 
     // Shared file
@@ -769,6 +806,7 @@ int main(int argc, char** argv) {
     }
     tracker.stop();
     vrboot.stop();
+    alpha_blending_off();
     vr::VR_Shutdown();
     if (have_vk) vk.destroy();
     log("stopped");

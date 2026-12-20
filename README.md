@@ -46,8 +46,9 @@ curl -fsSL https://raw.githubusercontent.com/ppeau/handpeek/main/scripts/install
 ```
 
 Run it again to update. Everything goes in your home folder (`~/.local/share/handpeek`, no root, nothing of
-SteamOS or SteamVR is modified): handpeek, its hand tracker and the tracker's models. **Restart SteamVR once**
-after the first install.
+SteamOS is modified): handpeek, its hand tracker and the tracker's models. **Restart SteamVR once** after the
+first install. The one SteamVR setting handpeek uses is on only while handpeek runs (see
+[Power use](#power-use)).
 
 ## Use
 
@@ -92,7 +93,8 @@ twice). Windows PCs only.
 
 - SteamVR has a setting, `camera/forceSceneAlphaBlending`, that makes the compositor draw the camera passthrough
   wherever the streamed picture's alpha is below 1 ([openvr#1926](https://github.com/ValveSoftware/openvr/issues/1926)).
-  handpeek turns it on.
+  handpeek turns it on when it starts and off when it quits (it takes effect in about 30 s, without restarting
+  SteamVR). If something else had turned it on, handpeek leaves it on.
 - `libhandpeek_holes_layer.so` is a Vulkan layer that loads only into `vrcompositor`. When the compositor loads two
   of its shaders (the PC-stream shader and the foveal-sharpening one), the layer uses variants instead that write
   an alpha of 0 in the holes, with the hole positions read from shared memory.
@@ -107,6 +109,27 @@ twice). Windows PCs only.
 
 **After a SteamOS / SteamVR update** the compositor's shaders may change. If handpeek does not recognise them,
 the layer leaves them untouched: you get the normal picture, without holes, until handpeek is updated.
+
+## Power use
+
+Measured on a Steam Frame (SteamOS 0.5.11) with its own power sensors (the whole headset), streaming the PC
+desktop, sitting still, 30 s per line:
+
+| | Headset power |
+|---|---|
+| handpeek running, hands out of view | 13.7 W |
+| handpeek running, hands in view (holes open) | 14.4 W |
+| handpeek closed, SteamVR setting `camera/forceSceneAlphaBlending` still on | 12.5 W |
+| handpeek closed, setting off (the headset without handpeek) | 9.3 W |
+
+- The setting that lets the passthrough show through the holes keeps the headset computing the passthrough depth
+  mesh all the time: about **3 W**, holes or not.
+- The hand tracker adds **1.2 to 1.9 W**, more when hands are in view. It runs only while handpeek runs.
+- So handpeek costs about **4 to 5 W** while it runs, and nothing once you quit it (since v1.1.1; earlier versions
+  left the setting on, see [uninstall](#turn-off--uninstall)).
+
+On a sim rig, where the headset is usually plugged in the whole time, that costs nothing in battery life. On
+battery, it shortens a session by roughly a third.
 
 ## Known issue: the right hand is tracked less well (SteamOS 0.5.11)
 
@@ -130,21 +153,24 @@ a command into PowerShell: one going around runs a remote script.
 
 ## Turn off / uninstall
 
-- Without uninstalling: `touch ~/.config/handpeek/holes-off`, then restart SteamVR (delete the file to re-enable).
-- Uninstall:
+- Without uninstalling: quit handpeek from its panel (it then uses no power, see [Power use](#power-use)). To keep
+  it from cutting holes at all: `touch ~/.config/handpeek/holes-off`, then restart SteamVR (delete the file to
+  re-enable).
+- Uninstall, from a terminal on the headset (or over SSH):
 
   ```bash
-  rm -rf ~/.local/share/handpeek ~/.config/handpeek \
-         ~/.local/share/vulkan/implicit_layer.d/handpeek_holes.json \
-         ~/.local/share/applications/handpeek.desktop \
-         ~/.config/systemd/user/handpeek-tracker.service \
-         ~/.config/systemd/user/steamvr.service.d/handpeek-camtap.conf
-  systemctl --user daemon-reload
-  find ~/.local/bin -maxdepth 1 -name 'handpeek*' -delete
+  curl -fsSL https://raw.githubusercontent.com/ppeau/handpeek/main/scripts/install.sh | bash -s -- --uninstall
   ```
 
-  then restart SteamVR. (The SteamVR setting `camera/forceSceneAlphaBlending` stays on; it does nothing visible
-  without handpeek.)
+  It quits handpeek, turns `camera/forceSceneAlphaBlending` back off if handpeek turned it on, removes handpeek
+  from SteamVR's apps and deletes all its files. Then restart SteamVR. If you set up vrboot from handpeek's panel,
+  it stays; the uninstall tells you how to remove it too.
+- Uninstalled an earlier version by hand? The setting may still be on and cost about 3 W. Turn it off on the
+  headset (takes effect in about 30 s, no restart needed):
+
+  ```bash
+  /opt/steamvr/bin/linuxarm64/vrcmd --set-settings-bool camera.forceSceneAlphaBlending false
+  ```
 
 ## Development
 

@@ -2,6 +2,7 @@
 # handpeek installer / updater for the Steam Frame.
 #
 #   curl -fsSL https://raw.githubusercontent.com/ppeau/handpeek/main/scripts/install.sh | bash
+#   ... | bash -s -- --uninstall     remove everything handpeek put on the headset
 #
 # Options (environment variables):
 #   HANDPEEK_VERSION=v0.1.0   install a given release tag (default: latest)
@@ -22,6 +23,74 @@ VERSION="${HANDPEEK_VERSION:-latest}"
 
 say() { printf '[handpeek] %s\n' "$*"; }
 die() { printf '[handpeek] error: %s\n' "$*" >&2; exit 1; }
+
+VRCMD="/opt/steamvr/bin/linuxarm64/vrcmd"
+MARK="${HOME}/.config/handpeek/alpha-blending-on"
+# handpeek up to v1.1.0 turned SteamVR's camera/forceSceneAlphaBlending on and left it on (its binary has no
+# --unregister): that setting is handpeek's to turn off.
+old_handpeek() { [ -x "$PREFIX/current/bin/handpeek-holes" ] && ! grep -qa -- --unregister "$PREFIX/current/bin/handpeek-holes"; }
+
+if [ "${1:-}" = "--uninstall" ]; then
+  # Quitting handpeek closes the holes, stops its tracker, starts again a tracker it paused, and turns the setting
+  # back off if it turned it on.
+  systemctl --user stop handpeek-holes.service handpeek-tracker.service >/dev/null 2>&1 || true
+  if old_handpeek; then mkdir -p "$(dirname "$MARK")"; touch "$MARK"; fi
+  if pgrep -x vrserver >/dev/null 2>&1; then
+    if [ -f "$MARK" ]; then
+      "$VRCMD" --set-settings-bool camera.forceSceneAlphaBlending false >/dev/null 2>&1 \
+        && say "turned off the SteamVR setting camera/forceSceneAlphaBlending"
+    fi
+    if [ -x "$PREFIX/current/bin/handpeek-holes" ] && ! old_handpeek; then
+      "$PREFIX/current/bin/handpeek-holes" --unregister >/dev/null 2>&1 || true
+    fi
+  else
+    # SteamVR is not running: its files can be edited (it rewrites them while it runs).
+    python3 - "$HOME/.config/openvr/config" "$([ -f "$MARK" ] && echo 1 || echo 0)" <<'PY'
+import json, os, sys
+cfg, alpha = sys.argv[1], sys.argv[2] == "1"
+def edit(name, fn):
+    p = os.path.join(cfg, name)
+    try:
+        d = json.load(open(p))
+    except (OSError, ValueError):
+        return
+    if fn(d):
+        json.dump(d, open(p, "w"), indent=3)
+def alpha_off(d):
+    c = d.get("camera", {})
+    if alpha and c.get("forceSceneAlphaBlending"):
+        c["forceSceneAlphaBlending"] = False
+        print("[handpeek] turned off the SteamVR setting camera/forceSceneAlphaBlending")
+        return True
+    return False
+def forget_app(d):
+    m = d.get("manifest_paths", [])
+    keep = [x for x in m if not x.endswith("/handpeek/handpeek.vrmanifest")]
+    d["manifest_paths"] = keep
+    return len(keep) != len(m)
+edit("steamvr.vrsettings", alpha_off)
+edit("appconfig.json", forget_app)
+PY
+  fi
+  if [ -f "$PREFIX/current/share/handpeek/engine-install.sh" ]; then
+    . "$PREFIX/current/share/handpeek/engine-install.sh"
+    peek_uninstall_engine handpeek
+  else
+    UNITS="${HOME}/.config/systemd/user"
+    rm -f "${HOME}/.local/share/vulkan/implicit_layer.d/handpeek_holes.json" "${UNITS}/handpeek-tracker.service" \
+          "${UNITS}/steamvr.service.d/handpeek-camtap.conf" "${UNITS}/steamvr.service.d/handpeek-camtap.conf.off"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  fi
+  rm -f "${HOME}/.local/share/applications/handpeek.desktop"
+  find "$BIN" -maxdepth 1 -name 'handpeek*' -type l -delete 2>/dev/null || true
+  rm -rf "${PREFIX:?}" "${HOME:?}/.config/handpeek"
+  say "removed. Restart SteamVR once to unload its compositor layer and camera library."
+  if [ -d "${HOME}/.local/share/vrboot" ]; then
+    say "vrboot (set up from handpeek's panel) is kept. To remove it too:"
+    say "  curl -fsSL https://raw.githubusercontent.com/ppeau/vrboot/main/scripts/install.sh | bash -s -- --uninstall"
+  fi
+  exit 0
+fi
 
 [ "$(uname -m)" = "aarch64" ] || die "this build is for the Steam Frame (aarch64), not $(uname -m)"
 
@@ -67,6 +136,9 @@ PY
   (cd "$TMP" && grep " ${ASSET}\$" SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch"
   say "checksum ok"
 fi
+
+# Updating from a handpeek that left the setting on: the new one turns it off when it quits.
+if old_handpeek; then mkdir -p "$(dirname "$MARK")"; touch "$MARK"; fi
 
 DEST="$PREFIX/versions/$TAG"
 rm -rf "$DEST"; mkdir -p "$DEST"
