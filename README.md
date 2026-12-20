@@ -151,7 +151,7 @@ a command into PowerShell: one going around runs a remote script.
 - Troubleshooting: `handpeek-capture OUT.mp4 [FPS] [SECONDS]` records what the headset shows (off when not
   recording), and `handpeek-holes --record FILE` records the tracker's packets with the head pose, to replay offline.
 - handpeek is built on [peekengine](https://github.com/ppeau/peekengine), in `engine/` (a git submodule: clone
-  with `git clone --recurse-submodules`, or run `git submodule update --init`). The engine has the hand tracker, the
+  with `git clone --recurse-submodules`, or run `git submodule update --init --recursive`). The engine has the hand tracker, the
   compositor layer that cuts the holes and the panel drawing; handpeek has the app (`src/holes/holes_main.cpp`), its
   panel and settings.
 - Build for the Frame: `scripts/build-arm64.sh` (x86_64 Linux / WSL; needs
@@ -164,7 +164,7 @@ a command into PowerShell: one going around runs a remote script.
 
 - [steam-frame-chroma-key](https://github.com/spyjacob/steam-frame-chroma-key) by spyjacob (MIT): the
   shader-patching method this builds on.
-- The hand tracker (in peekengine) is built from [UmeFrame](https://github.com/Minty245/UmeFrame) (MIT), modified by handpeek.
+- The hand tracker (in peekengine) is built from [UmeFrame](https://github.com/Minty245/UmeFrame) (MIT), through our fork [ppeau/UmeFrame](https://github.com/ppeau/UmeFrame/tree/handpeek): one commit per change, to send back to UmeFrame.
   Its models: [UmeTrack](https://github.com/facebookresearch/UmeTrack) by Meta (CC BY-NC 4.0: non-commercial
   use; converted for the Frame, see `engine/assets/tracker/models/umetrack/ATTRIBUTION.txt`) and MediaPipe's hand models
   (Apache 2.0). It runs on ONNX Runtime (MIT) and ncnn (BSD 3-Clause).

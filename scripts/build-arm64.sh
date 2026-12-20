@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cross-compile handpeek for the Steam Frame (Linux ARM64) and package it.
 # Runs on x86_64 Linux: GitHub Actions or WSL Ubuntu.
-# One-time setup: sudo apt install -y cmake ninja-build g++-aarch64-linux-gnu patchelf; git submodule update --init
+# One-time setup: sudo apt install -y cmake ninja-build g++-aarch64-linux-gnu patchelf; git submodule update --init --recursive
 # Output: dist/handpeek-linux-arm64.tar.gz
 set -euo pipefail
 
@@ -27,7 +27,7 @@ cmake --install "$BUILD" --prefix "$STAGE"
 git -C "$ROOT" describe --tags --always --dirty 2>/dev/null > "$STAGE/VERSION" || echo dev > "$STAGE/VERSION"
 
 # The engine's run-time parts: the hand tracker, its libraries, models and settings (see engine/scripts/pack-engine.sh)
-[ -f "$ROOT/engine/CMakeLists.txt" ] || { echo "missing engine/ - run: git submodule update --init" >&2; exit 1; }
+[ -f "$ROOT/engine/third_party/umeframe/CMakeLists.txt" ] || { echo "missing engine/ or its tracker - run: git submodule update --init --recursive" >&2; exit 1; }
 bash "$ROOT/engine/scripts/pack-engine.sh" handpeek "$STAGE"
 
 mkdir -p "$DIST"
