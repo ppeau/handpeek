@@ -135,6 +135,11 @@ MediaPipe hand models — https://github.com/google-ai-edge/mediapipe
   Copyright Google LLC. Apache License 2.0 (full text in share/handpeek/tracker/models/mediapipe/LICENSE).
   Converted to ncnn by UmeFrame.
 
+Ultraleap GenericHand — https://www.ultraleap.com (package com.ultraleap.tracking 7.3.0)
+  Copyright Ultraleap Ltd. Apache License 2.0 (full text in share/doc/handpeek/LICENSE.ultraleap-hand.md).
+  Built into handpeek-handview (UmeFrame's fht_handview) as converted by UmeFrame (C++ arrays, skin weights
+  re-targeted onto the OpenXR hand joints, wrist fade). The glassy look is UmeFrame's own shader.
+
 ONNX Runtime (MIT, Copyright Microsoft Corporation) and ncnn (BSD 3-Clause, Copyright Tencent) are built into
 handpeek-tracker; their licences ship as share/doc/handpeek/LICENSE.onnxruntime (with
 ThirdPartyNotices.onnxruntime.txt) and LICENSE.ncnn.

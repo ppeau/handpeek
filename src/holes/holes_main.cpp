@@ -33,6 +33,7 @@
 #include <thread>
 #include <vector>
 
+#include "fht/debug_view.h"
 #include "fht/protocol.h"
 #include "holes/hand_stats.h"
 #include "holes/holes_panel.h"
@@ -70,6 +71,9 @@ int64_t mono_ns() {
     return ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
 
+std::string home();
+std::string room_path() { return home() + "/.config/handpeek/room.conf"; }
+std::string calib_cmd_path() { return home() + "/.config/handpeek/calibrate"; }
 std::string home() {
     const char* h = getenv("HOME");
     return h ? h : "";
@@ -86,6 +90,26 @@ std::vector<char> read_file(const std::string& path) {
     return v;
 }
 
+// The hand drawn over your hand during the room calibration's second part (bin/handpeek-handview, UmeFrame's
+// fht_handview): a glassy violet hand, so you see the tracker has your hand and how it sees it. It gets the hands from
+// here, in SteamVR's raw tracking space (fht/debug_view.h, UDP 127.0.0.1:27873).
+std::string exe_dir_path() {
+    char b[4096];
+    const ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1);
+    if (n <= 0) return ".";
+    b[n] = 0;
+    std::string p(b);
+    return p.substr(0, p.rfind('/'));
+}
+void handview(bool on) {
+    static bool running = false;
+    if (on == running) return;
+    running = on;
+    const std::string cmd = on ? "/usr/bin/systemd-run --user --unit=handpeek-handview --collect '" + exe_dir_path() +
+                                     "/handpeek-handview' --show hand --look ghost --color 9C7BFF --when always >/dev/null 2>&1"
+                               : std::string("systemctl --user stop handpeek-handview.service >/dev/null 2>&1");
+    if (std::system(cmd.c_str()) != 0 && on) log("can't start the hand view (handpeek-handview)");
+}
 int open_udp(uint16_t port) {
     int s = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (s < 0) return -1;
@@ -177,8 +201,14 @@ struct Hand {
     bool hole_on = false;
     char by = 0;                  // what showed it: 'c' a high check, 'k' found again where it was, 's' stays put
     int64_t low_ns = 0;           // since when the tracker's check says "surely not a hand" (0: it doesn't)
+    V3 low_eye{}, low_dir{};      // ...and where it was then: it counts only while the find stays there
     int64_t good_ns = 0;          // since when it says "a hand" (0: it doesn't)
+    int64_t calib_low_ns = 0;     // room calibration: since when the check says "not a hand"
+    V3 calib_eye{}, calib_dir{};  // ...and where it was then
     handpeek::RunStats stats;     // for the log: to tell false finds from real hands
+    int64_t place_ns = 0;         // calibration: when this hand last gave a place
+    bool refused_logged = false;  // this run was refused far from the hands' places (logged once)
+    const char* name = "";        // "left" / "right", for the log
 };
 handpeek::SpotMemory g_spots;
 
@@ -192,25 +222,151 @@ handpeek::SpotMemory g_spots;
 // that then says "surely not a hand" for kNotHandCheckedNs is taken away too.
 // Tried offline: in a game, 12 of 13 such cases were one lamp-lit spot (about 66 s of false holes, down to about
 // 1 s each); on two room recordings, real hands kept their holes (0.2 s lost in 100 s; none with directions).
-struct NotHandSpot { V3 dir; int64_t ns; };  // unit direction in the room, from the head
+// A spot keeps where the head was when it was learned: a find matches it when it lies in the same direction seen
+// from there (the same as before while the head stays put, and still right after a restart).
+// Room calibration (the panel's "Calibrate"): for kCalibNs the user keeps the hands out of view and looks around,
+// and every find that the tracker's check says is not a hand becomes a calibration spot. Those are kept until the
+// next calibration (or until a hand checks high there, like the others), and saved in room.conf, so a restart of
+// handpeek or SteamVR keeps them. Spots learned while playing are not saved, and go kSpotKeepNs after they last fired.
+struct NotHandSpot { V3 eye, dir; int64_t ns; bool calib; };
 std::vector<NotHandSpot> g_not_hand;
-constexpr float kNotHand = 0.15f;
+constexpr float kNotHand = 0.15f, kCalibNotHand = 0.5f;
 constexpr int64_t kNotHandNs = 1000000000LL, kNotHandCheckedNs = 1500000000LL, kSpotKeepNs = 300000000000LL, kSpotClearNs = 2000000000LL;
+constexpr int64_t kCalibLeadNs = 5000000000LL, kCalibNs = 20000000000LL, kCalibShowNs = 25000000000LL, kCalibLowNs = 1000000000LL;
+// The tracker measures too (its room_calib.h): handpeek tells it the phase through this file, and reads its report.
+std::string calib_cmd_path();
+void calib_cmd(const char* phase) {
+    const std::string path = calib_cmd_path(), tmp = path + ".tmp";
+    if (FILE* f = std::fopen(tmp.c_str(), "w")) {
+        std::fprintf(f, "%s\n", phase);
+        std::fclose(f);
+        std::rename(tmp.c_str(), path.c_str());
+    }
+}
+// The hand check a find needs to be shown (proof 1). 0.7 by default; the calibration lowers it where real hands
+// score lower (a darker room), but keeps it above what the room's false finds scored, within 0.4-0.7.
+float g_show_presence = 0.7f;
+std::string g_room_note;  // the panel's summary of the last calibration
+bool read_calib_result(float& show, std::string& note) {
+    FILE* f = std::fopen((calib_cmd_path() + ".result").c_str(), "r");
+    if (!f) return false;
+    char line[128];
+    int ok = 0;
+    float real25 = -1, fals = -1, scale = 0;
+    int false_finds = 0;
+    while (std::fgets(line, sizeof line, f)) {
+        std::sscanf(line, "ok = %d", &ok);
+        std::sscanf(line, "real_check_p25 = %f", &real25);
+        std::sscanf(line, "false_check = %f", &fals);
+        std::sscanf(line, "hand_scale = %f", &scale);
+        std::sscanf(line, "false_finds = %d", &false_finds);
+    }
+    std::fclose(f);
+    if (!ok) {
+        note = "Didn't work: show your hands in the second part";
+        return true;
+    }
+    show = 0.7f;
+    if (real25 > 0 && real25 < 0.7f) show = std::clamp(std::max(real25, fals > 0 ? fals + 0.1f : 0.0f), 0.4f, 0.7f);
+    char b[96];
+    if (false_finds) std::snprintf(b, sizeof b, "%d false hand%s", false_finds, false_finds > 1 ? "s" : "");
+    else std::snprintf(b, sizeof b, "No false hands");
+    (void)scale;
+    note = b;
+    return true;
+}
 constexpr float kSpotCos = 0.98481f;  // cos(kSpotDeg = 10 degrees)
-constexpr size_t kMaxSpots = 16;
+constexpr size_t kMaxSpots = 32;
 V3 dir_from(const V3& eye, const V3& w) {
     V3 d{w.x - eye.x, w.y - eye.y, w.z - eye.z};
     const float n = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
     if (n < 1e-4f) return {0, 0, 0};
     return {d.x / n, d.y / n, d.z / n};
 }
-bool spot_has(const NotHandSpot& z, const V3& dir) {
+bool spot_has(const NotHandSpot& z, const V3& world) {
+    const V3 dir = dir_from(z.eye, world);
     return z.dir.x * dir.x + z.dir.y * dir.y + z.dir.z * dir.z > kSpotCos;
 }
-bool near_not_hand(const V3& dir) {
+bool near_not_hand(const V3& world) {
     for (const auto& z : g_not_hand)
-        if (spot_has(z, dir)) return true;
+        if (spot_has(z, world)) return true;
     return false;
+}
+void add_spot(const NotHandSpot& s) {
+    if (g_not_hand.size() >= kMaxSpots) {  // the oldest spot learned while playing goes first
+        auto it = std::find_if(g_not_hand.begin(), g_not_hand.end(), [](const NotHandSpot& z) { return !z.calib; });
+        g_not_hand.erase(it != g_not_hand.end() ? it : g_not_hand.begin());
+    }
+    g_not_hand.push_back(s);
+}
+size_t calib_spots() {
+    return static_cast<size_t>(std::count_if(g_not_hand.begin(), g_not_hand.end(), [](const NotHandSpot& z) { return z.calib; }));
+}
+// Where the user's hands are when they play (the calibration's second part: "show your hands and play"), in the
+// room: on the stick, the wheel, the mouse, the armrests. Near these places a hand is shown on a lower check (a hand
+// gripping something scores low); far from them (beside the seat, close to the face) it needs a high check, and
+// "it stays put" is no proof there (what stays put far from the hands is a thing). None: the usual rules.
+std::vector<V3> g_places;
+constexpr size_t kMaxPlaces = 400;
+constexpr float kPlaceStepM = 0.05f;     // places closer than this are one
+constexpr float kPlaceNearM = 0.25f;     // a hand this close to a place is "where the hands go"
+constexpr float kPlaceFarM = 0.40f;      // and this far from all of them is not
+constexpr float kPlaceShow = 0.5f;       // check needed near the places
+constexpr float kFarShow = 0.85f;        // ... and far from them
+float place_dist(const V3& w) {
+    float best = 1e9f;
+    for (const V3& p : g_places) {
+        const float dx = w.x - p.x, dy = w.y - p.y, dz = w.z - p.z;
+        best = std::min(best, dx * dx + dy * dy + dz * dz);
+    }
+    return g_places.empty() ? -1.0f : std::sqrt(best);
+}
+void add_place(const V3& w) {
+    if (g_places.size() >= kMaxPlaces) return;
+    const float d = place_dist(w);
+    if (d >= 0 && d < kPlaceStepM) return;
+    g_places.push_back(w);
+}
+// room.conf: "calibrated <unix s>" once calibrated, then one line per spot:
+// "spot <calib 0/1> <eye x y z> <dir x y z> <unix s when it last fired>"
+std::string room_path();
+bool g_room_calibrated = false;
+void save_room(int64_t now) {
+    const std::string path = room_path(), tmp = path + ".tmp";
+    FILE* f = std::fopen(tmp.c_str(), "w");
+    if (!f) return;
+    const long long wall = static_cast<long long>(std::time(nullptr));
+    std::fprintf(f, "# handpeek: not-a-hand spots (room calibration and learned while playing)\n");
+    if (g_room_calibrated) std::fprintf(f, "calibrated %lld\n", wall);
+    for (const V3& p : g_places) std::fprintf(f, "place %.3f %.3f %.3f\n", p.x, p.y, p.z);
+    for (const auto& z : g_not_hand)
+        if (z.calib) std::fprintf(f, "spot %d %.4f %.4f %.4f %.5f %.5f %.5f %lld\n", z.calib ? 1 : 0, z.eye.x, z.eye.y, z.eye.z, z.dir.x,
+                     z.dir.y, z.dir.z, wall - (now - z.ns) / 1000000000LL);
+    std::fclose(f);
+    std::rename(tmp.c_str(), path.c_str());
+}
+void load_room(int64_t now) {
+    FILE* f = std::fopen(room_path().c_str(), "r");
+    if (!f) return;
+    const long long wall = static_cast<long long>(std::time(nullptr));
+    char line[256];
+    while (std::fgets(line, sizeof line, f)) {
+        long long t = 0;
+        int c = 0;
+        NotHandSpot z{};
+        if (std::sscanf(line, "calibrated %lld", &t) == 1) g_room_calibrated = true;
+        V3 pl{};
+        if (std::sscanf(line, "place %f %f %f", &pl.x, &pl.y, &pl.z) == 3 && g_places.size() < kMaxPlaces) g_places.push_back(pl);
+        if (std::sscanf(line, "spot %d %f %f %f %f %f %f %lld", &c, &z.eye.x, &z.eye.y, &z.eye.z, &z.dir.x, &z.dir.y,
+                        &z.dir.z, &t) != 8)
+            continue;
+        z.calib = c != 0;
+        const int64_t age = std::max<long long>(0, wall - t) * 1000000000LL;
+        if (!z.calib && age > kSpotKeepNs) continue;
+        z.ns = z.calib ? now : now - age;
+        if (g_not_hand.size() < kMaxSpots) g_not_hand.push_back(z);
+    }
+    std::fclose(f);
 }
 constexpr int64_t kRunGapNs = 120000000;
 constexpr float kShowPresence = 0.7f;  // smoothed hand check needed to show a hand
@@ -231,9 +387,11 @@ constexpr float kMaxJitterM = 0.005f;  // recent fingertip jitter (wrist frame) 
 
 // One line per run of a hand that ended, with what could tell false finds from real hands (with --verbose only:
 // it is diagnostics, and journald would get a line every time a hand leaves the view).
+float pres_now(Hand& hv) { return hv.stats.presence(); }
 void end_run(Hand& hv) {
     if (!hv.have || !hv.run_ns) return;
     const std::string line = hv.stats.finish(hv.confirmed, g_spots);  // also records the spot, so always run it
+    if (hv.by) log("hole: %s run ended after %.1f s", hv.name, (mono_ns() - hv.run_ns) / 1e9);
     if (g_verbose) log("%s", line.c_str());
 }
 
@@ -524,6 +682,10 @@ int main(int argc, char** argv) {
     if (udp < 0) log("can't listen for hands on 127.0.0.1:%d: another program has it", peek::kHandsPort);
     peek::TrackerLink tracker;
     tracker.start(g_verbose);
+    int hv_sock = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);  // to the hand view
+    sockaddr_in hv_addr{};
+    hv_addr.sin_family = AF_INET, hv_addr.sin_port = htons(fht::debugview::kPort);
+    hv_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     const std::string conf = handpeek::config_path();
     handpeek::Settings set;
@@ -573,7 +735,40 @@ int main(int argc, char** argv) {
             log("can't add the dashboard panel");
         }
     }
+    // The calibration's guide: in front of the eyes, above everything (dashboard included). The overlay exists only
+    // while the calibration runs (made when it starts, gone when it ends): handpeek otherwise owns only its panel.
+    handpeek::VkTextures::Target guide_tex;
+    vr::VROverlayHandle_t guide_ov = vr::k_ulOverlayHandleInvalid;
+    if (have_vk) vk.own(guide_tex);
+    auto guide_make = [&]() {
+        if (!have_vk || guide_ov != vr::k_ulOverlayHandleInvalid) return;
+        if (ov->CreateOverlay("handpeek.holes.calibration", "Handpeek: room calibration", &guide_ov) != vr::VROverlayError_None) {
+            guide_ov = vr::k_ulOverlayHandleInvalid;
+            log("can't show the calibration's guide");
+            return;
+        }
+        ov->SetOverlayWidthInMeters(guide_ov, 0.95f);
+        ov->SetOverlaySortOrder(guide_ov, 200);
+        vr::HmdMatrix34_t at{};  // 1.1 m ahead of the eyes, a little low
+        at.m[0][0] = at.m[1][1] = at.m[2][2] = 1;
+        at.m[1][3] = -0.05f, at.m[2][3] = -1.1f;
+        ov->SetOverlayTransformTrackedDeviceRelative(guide_ov, vr::k_unTrackedDeviceIndex_Hmd, &at);
+    };
+    auto guide_drop = [&]() {
+        if (guide_ov == vr::k_ulOverlayHandleInvalid) return;
+        ov->DestroyOverlay(guide_ov);
+        guide_ov = vr::k_ulOverlayHandleInvalid;
+    };
+    handpeek::CalibGuide guide;
+    int guide_key = -1;          // what the guide shows (step * 1000 + seconds), to redraw only on a change
+    int64_t guide_done_until = 0;  // the result stays up until then
     handpeek::HolesPanel panel;
+    if (FILE* vf = std::fopen((exe_dir_path() + "/../VERSION").c_str(), "r")) {
+        char vb[64] = {};
+        if (std::fgets(vb, sizeof vb, vf)) panel.version = vb;
+        std::fclose(vf);
+        while (!panel.version.empty() && (panel.version.back() == '\n' || panel.version.back() == ' ')) panel.version.pop_back();
+    }
     handpeek::HoleStatus status;
     Dot shown_dot = Dot::None;
     handpeek::VrbootLink vrboot;  // SteamVR on the PC, through vrboot when it is installed
@@ -606,6 +801,16 @@ int main(int argc, char** argv) {
     if (record_path) log(rec ? "recording tracker packets to %s" : "cannot record to %s", record_path);
     int64_t last_log = mono_ns(), packets = 0, loops = 0, packets_seen_ns = 0;
     bool autostart = autostart_on();  // "Start with SteamVR"
+    load_room(mono_ns());
+    if (!g_not_hand.empty()) log("room: %zu not-a-hand spots loaded (%zu from calibration)", g_not_hand.size(), calib_spots());
+    int64_t calib_start = 0, calib_end = 0;  // room calibration: hands hidden from calib_start to calib_end (0: not)
+    int64_t calib_show_end = 0;              // then hands in view until this (0: not)
+    int64_t calib_wait = 0;                  // then waiting for the tracker's report since this (0: not)
+    long long calib_result_mtime = handpeek::file_mtime_ns(calib_cmd_path() + ".result");
+    if (read_calib_result(g_show_presence, g_room_note) && g_show_presence < 0.7f)
+        log("room calibration: hands shown from a check of %.2f", g_show_presence);
+    if (!g_places.empty() && !g_room_note.empty()) g_room_note += " · " + std::to_string(g_places.size()) + " hand places";
+    bool room_dirty = false;
     while (!g_stop) {
         const int64_t now = mono_ns();
         if (now - last_log > 1000000000LL) {
@@ -638,6 +843,7 @@ int main(int argc, char** argv) {
             bool tune_changed = false;
             switch (a) {
                 case A::Toggle: set.enabled = !set.enabled; break;
+                case A::Ghost: set.ghost_hands = !set.ghost_hands; break;
                 case A::HandsLeft: set.hands_mode = 1; break;
                 case A::HandsBoth: set.hands_mode = 0; break;
                 case A::HandsRight: set.hands_mode = 2; break;
@@ -672,11 +878,23 @@ int main(int argc, char** argv) {
                     else restart_armed_until = now + 5000000000LL;
                     break;
                 case A::PcSetup: vrboot.request("setup"); break;
+                case A::Calibrate:
+                    if (calib_end || calib_show_end || calib_wait) {
+                        calib_start = calib_end = calib_show_end = calib_wait = 0;
+                        calib_cmd("cancel");
+                        log("room calibration: stopped");
+                    } else {
+                        calib_start = now + kCalibLeadNs, calib_end = calib_start + kCalibNs;
+                        calib_show_end = calib_end + kCalibShowNs;
+                        log("room calibration: starts in %lld s", (long long)(kCalibLeadNs / 1000000000LL));
+                    }
+                    panel_dirty = true;
+                    break;
                 case A::PcPair: ov->ShowDashboard("vrboot.panel"); break;  // vrboot's own panel has the code keypad
                 case A::None: break;
             }
             if (a == A::PcStart || a == A::PcRestart || a == A::PcSetup || a == A::PcPair) panel_dirty = true;
-            if (a == A::None || a == A::Quit || a == A::Autostart || a == A::PcStart || a == A::PcRestart || a == A::PcSetup || a == A::PcPair) continue;
+            if (a == A::None || a == A::Quit || a == A::Autostart || a == A::Calibrate || a == A::PcStart || a == A::PcRestart || a == A::PcSetup || a == A::PcPair) continue;
             if (tune_changed) {
                 save_tuning(tune_path, tune);
                 tune_mtime = handpeek::file_mtime_ns(tune_path);
@@ -734,8 +952,15 @@ int main(int argc, char** argv) {
             vr::EVRSettingsError cse = vr::VRSettingsError_None;
             const bool cam = vr::VRSettings()->GetBool("camera", "enableCamera", &cse);
             st.camera = cse != vr::VRSettingsError_None || cam;  // unknown: don't warn
+            st.calib_lead = calib_end && now < calib_start ? static_cast<int>((calib_start - now + 999999999LL) / 1000000000LL) : 0;
+            st.calib_left = calib_end && now >= calib_start ? static_cast<int>((calib_end - now + 999999999LL) / 1000000000LL) : 0;
+            st.calib_show_left = calib_show_end && !calib_end ? static_cast<int>((calib_show_end - now + 999999999LL) / 1000000000LL) : 0;
+            st.calib_wait = calib_wait != 0;
+            st.calibrated = g_room_calibrated, st.room_spots = static_cast<int>(calib_spots()), st.room_note = g_room_note;
             if (st.hands != status.hands || st.tracker != status.tracker || st.link != status.link ||
-                st.camera != status.camera)
+                st.camera != status.camera || st.calib_lead != status.calib_lead || st.calib_left != status.calib_left ||
+                st.calibrated != status.calibrated || st.room_spots != status.room_spots ||
+                st.calib_show_left != status.calib_show_left || st.calib_wait != status.calib_wait || st.room_note != status.room_note)
                 panel_dirty = true;
             status = st;
         }
@@ -754,10 +979,77 @@ int main(int argc, char** argv) {
             handpeek::PcCard pc;
             pc.installed = pc_status.installed, pc.setting_up = pc_status.setting_up, pc.state = pc_status.state;
             pc.restart_armed = restart_left_shown;
-            const handpeek::Canvas& c = panel.draw(set, tune.inward, tune.up, tune.depth, status, pc, autostart);
+            const handpeek::Canvas& c = panel.draw(set, tune.inward, tune.up, tune.depth, status, pc, autostart);  // with the room card
             vk.upload(panel_tex, c.data(), handpeek::HolesPanel::kW, handpeek::HolesPanel::kH, ov, panel_ov);
             panel_dirty = false;
         }
+
+        if (calib_end && calib_start && now >= calib_start) {  // the calibration begins: the last one's spots go
+            const size_t n0 = g_not_hand.size();
+            g_not_hand.erase(std::remove_if(g_not_hand.begin(), g_not_hand.end(), [](const NotHandSpot& z) { return z.calib; }),
+                             g_not_hand.end());
+            log("room calibration: started (%zu old spots dropped, %zu hand places)", n0 - g_not_hand.size(), g_places.size());
+            g_places.clear();
+            calib_cmd("hidden");
+            calib_start = 0;
+            for (auto& hv : hands) hv.calib_low_ns = 0;
+        }
+        if (calib_end && !calib_start && now >= calib_end) {  // hands hidden: done; now the hands
+            calib_end = 0, room_dirty = true;
+            log("room calibration: %zu not-a-hand spots; now the hands", calib_spots());
+            calib_cmd("visible");
+        }
+        if (calib_show_end && !calib_end && !calib_start && now >= calib_show_end) {
+            calib_show_end = 0, calib_wait = now;
+            calib_cmd("done");
+            log("room calibration: %zu hand places learned", g_places.size());
+        }
+        if (calib_wait) {  // the tracker writes its report within a second or two
+            const long long rm = handpeek::file_mtime_ns(calib_cmd_path() + ".result");
+            if (rm != calib_result_mtime || now - calib_wait > 5000000000LL) {
+                calib_result_mtime = rm, calib_wait = 0, g_room_calibrated = true, room_dirty = true, panel_dirty = true;
+                if (rm && read_calib_result(g_show_presence, g_room_note)) {
+                    if (!g_places.empty()) g_room_note += " · " + std::to_string(g_places.size()) + " hand places";
+                    log("room calibration: done (%s), hands shown from a check of %.2f; restarting the tracker",
+                        g_room_note.c_str(), g_show_presence);
+                    // its settings for this room (tracker.user.conf) are read when it starts: about 3 s without hands
+                    if (std::system("systemctl --user restart --no-block handpeek-tracker.service >/dev/null 2>&1") != 0)
+                        log("room calibration: can't restart the tracker");
+                } else {
+                    g_room_note = "The tracker didn't answer (update Handpeek)";
+                    log("room calibration: no report from the tracker");
+                }
+                calib_cmd("idle");
+                guide_done_until = now + 3000000000LL;
+            }
+        }
+        const bool calibrating = calib_end && !calib_start;
+        const bool show_hands = calib_show_end && !calib_end && !calib_start;  // the calibration's second part
+        handview(set.ghost_hands || calib_start || calib_end || calib_show_end);  // started early: it takes a second to come up
+        if (have_vk) {
+            int step = -1, left = 0;
+            float share = 0;
+            auto secs = [&](int64_t until) { return static_cast<int>((until - now + 999999999LL) / 1000000000LL); };
+            if (calib_start) step = 0, left = secs(calib_start), share = 1.0f - float(calib_start - now) / kCalibLeadNs;
+            else if (calib_end) step = 1, left = secs(calib_end), share = 1.0f - float(calib_end - now) / kCalibNs;
+            else if (calib_show_end) step = 2, left = secs(calib_show_end), share = 1.0f - float(calib_show_end - now) / kCalibShowNs;
+            else if (calib_wait) step = 3;
+            else if (guide_done_until > now) step = 4;
+            const int key = step < 0 ? -1 : step * 1000 + left;  // once a second: a redraw and upload costs tens of ms
+            if (key != guide_key) {
+                if (step < 0) guide_drop();
+                else {
+                    guide_make();
+                    if (guide_ov != vr::k_ulOverlayHandleInvalid) {
+                        const handpeek::Canvas& gc = guide.draw(step, left, share, g_room_note);
+                        vk.upload(guide_tex, gc.data(), handpeek::CalibGuide::kW, handpeek::CalibGuide::kH, ov, guide_ov);
+                        if (guide_key < 0) ov->ShowOverlay(guide_ov);
+                    }
+                }
+                guide_key = key;
+            }
+        }
+        if (room_dirty) save_room(now), room_dirty = false;
 
         vr::TrackedDevicePose_t hp{};
         vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, predict_s, &hp, 1);
@@ -802,13 +1094,27 @@ int main(int argc, char** argv) {
                     const bool same = hv.hole_on && now - hv.hole_ns <= kKnownNs &&
                                       dh.x * dh.x + dh.y * dh.y + dh.z * dh.z < kRefindM * kRefindM;
                     end_run(hv);
-                    hv.run_ns = now, hv.confirmed = same && !near_not_hand(dir_from(eye, world));
+                    hv.refused_logged = false, hv.name = h.side == 1 ? "right" : "left";
+                    hv.run_ns = now, hv.confirmed = same && !near_not_hand(world);
                     hv.low_ns = hv.good_ns = 0;
                     hv.stats.start(h.side == 1 ? 1 : 0, now, g_spots);
                     hv.by = hv.confirmed ? 'k' : 0;
                     if (hv.confirmed) hv.stats.mark_shown(now, 'k');
                 }
                 hv.world = world;
+                if ((show_hands || set.ghost_hands) && hv_sock >= 0) {
+                    fht::debugview::HandPacket dp;
+                    dp.side = h.side == 1 ? 1 : 0, dp.valid = 1, dp.steady_ns = now;
+                    const vr::HmdMatrix34_t raw_to_standing = vr::VRSystem()->GetRawZeroPoseToStandingAbsoluteTrackingPose();
+                    for (int j = 0; j < fht::debugview::kJoints; ++j) {
+                        const auto& jp = h.joints[j].pose;
+                        const V3 jr{jp.px, jp.py, jp.pz};
+                        const V3 jw = room ? jr : apply(hp.mDeviceToAbsoluteTracking, jr);
+                        const V3 r = inv_apply(raw_to_standing, jw);
+                        dp.joints[j][0] = r.x, dp.joints[j][1] = r.y, dp.joints[j][2] = r.z;
+                    }
+                    sendto(hv_sock, &dp, sizeof dp, 0, reinterpret_cast<sockaddr*>(&hv_addr), sizeof hv_addr);
+                }
                 if (hp.bPoseIsValid) hv.stats.add(h, room, hp.mDeviceToAbsoluteTracking, now);
                 hv.have = true;
                 hv.seen_ns = now;
@@ -825,17 +1131,47 @@ int main(int argc, char** argv) {
                 // (resting on an armrest), and false finds rarely get this far.
                 const float pres = hv.stats.presence(), jit = hv.stats.jitter();
                 const V3 dir = dir_from(eye, world);
-                bool not_hand_spot = near_not_hand(dir);
+                if (show_hands && now - hv.place_ns >= 100000000LL && now - hv.run_ns >= 300000000LL && !near_not_hand(world)) {
+                    add_place(world);  // the user is "playing": where this hand is, is where hands go
+                    hv.place_ns = now;
+                }
+                // The hands' places (above): how much proof a find needs here.
+                const float pd = calibrating || show_hands ? -1.0f : place_dist(world);
+                const bool at_place = pd >= 0 && pd < kPlaceNearM, far = pd > kPlaceFarM;
+                bool not_hand_spot = near_not_hand(world);
+                // Room calibration: the hands are out of view, so a find the check doesn't call a hand is something
+                // in the room. (Stricter than while playing: no real hand is expected here.)
+                if (calibrating && hv.stats.checked() && pres_now(hv) >= 0 && pres_now(hv) < kCalibNotHand) {
+                    if (hv.calib_low_ns && !spot_has({hv.calib_eye, hv.calib_dir, 0, false}, world)) hv.calib_low_ns = 0;
+                    if (!hv.calib_low_ns) hv.calib_low_ns = now, hv.calib_eye = eye, hv.calib_dir = dir;
+                    if (now - hv.calib_low_ns >= kCalibLowNs) {
+                        bool known = false;
+                        for (auto& z : g_not_hand)
+                            if (spot_has(z, world)) { z.ns = now, z.calib = true, known = true; }
+                        if (!known) {
+                            add_spot({eye, dir, now, true});
+                            log("room calibration: spot %zu at (%+.2f %+.2f %+.2f)", calib_spots(), world.x, world.y, world.z);
+                        }
+                        room_dirty = true;
+                        not_hand_spot = true;
+                    }
+                } else {
+                    hv.calib_low_ns = 0;
+                }
                 if (hv.stats.checked() && pres >= 0 && pres < kNotHand) {
-                    if (!hv.low_ns) hv.low_ns = now;
+                    // Only a find that stays in one direction: a lamp or a reflection doesn't move, while a real hand
+                    // that scores low (above the head, at the edge of the view) moves, and was learned as a chain
+                    // of spots along its path (9 spots in 2 s), after which it came back only slowly.
+                    if (hv.low_ns && !spot_has({hv.low_eye, hv.low_dir, 0, false}, world)) hv.low_ns = 0;
+                    if (!hv.low_ns) hv.low_ns = now, hv.low_eye = eye, hv.low_dir = dir;
                     if (now - hv.low_ns >= kNotHandNs) {
                         bool known = false;
                         for (auto& z : g_not_hand) {
-                            if (spot_has(z, dir)) { z.ns = now, known = true; break; }
+                            if (spot_has(z, world)) { z.ns = now, known = true; break; }
                         }
                         if (!known) {
-                            if (g_not_hand.size() >= kMaxSpots) g_not_hand.erase(g_not_hand.begin());
-                            g_not_hand.push_back({dir, now});
+                            add_spot({eye, dir, now, false});
+                            room_dirty = true;
                             log("not-a-hand spot %zu learned at (%+.2f %+.2f %+.2f)", g_not_hand.size(), world.x, world.y, world.z);
                         }
                         not_hand_spot = true;
@@ -852,12 +1188,12 @@ int main(int argc, char** argv) {
                 }
                 if (hv.stats.checked() && pres >= kShowPresence) {
                     if (!hv.good_ns) hv.good_ns = now;
-                    if (not_hand_spot && now - hv.good_ns >= kSpotClearNs) {
+                    if (not_hand_spot && !calibrating && now - hv.good_ns >= kSpotClearNs) {
                         const size_t n0 = g_not_hand.size();
                         g_not_hand.erase(std::remove_if(g_not_hand.begin(), g_not_hand.end(),
-                                                        [&](const NotHandSpot& z) { return spot_has(z, dir); }),
+                                                        [&](const NotHandSpot& z) { return spot_has(z, world); }),
                                          g_not_hand.end());
-                        if (g_not_hand.size() != n0) log("not-a-hand spot cleared: a hand checked high there");
+                        if (g_not_hand.size() != n0) log("not-a-hand spot cleared: a hand checked high there"), room_dirty = true;
                         not_hand_spot = false;
                     }
                 } else {
@@ -871,9 +1207,26 @@ int main(int argc, char** argv) {
                 // 2. known hand: found again where this side's confirmed hand was last seen (above, kKnownNs);
                 // 3. it stays put in the room (RunStats::stays_put): resting hands the check scores low.
                 if (!hv.confirmed) {
-                    const bool check = old_enough && hv.stats.checked() && pres >= kShowPresence && jit >= 0 &&
+                    const float need = at_place ? std::min(g_show_presence, kPlaceShow) : far ? std::max(g_show_presence, kFarShow) : g_show_presence;
+                    const bool check = old_enough && hv.stats.checked() && pres >= need && jit >= 0 &&
                                        (pres >= 0.9f || jit < kMaxJitterM);
-                    if (check || (!not_hand_spot && hv.stats.stays_put(now))) hv.confirmed = true, hv.by = check ? 'c' : 's', hv.stats.mark_shown(now, hv.by);
+                    const bool put = !not_hand_spot && !far && hv.stats.stays_put(now);
+                    if (check || put) {
+                        hv.confirmed = true, hv.by = check ? 'c' : 's', hv.stats.mark_shown(now, hv.by);
+                        const V3 ph = hp.bPoseIsValid ? inv_apply(hp.mDeviceToAbsoluteTracking, world) : V3{0, 0, 0};
+                        log("hole: %s shown (%s, check %.2f), %s, %.0f deg %s %.0f deg %s, %.2f m from the head",
+                            h.side == 1 ? "right" : "left", check ? "check" : "stays put", pres,
+                            pd < 0 ? "no hand places" : at_place ? "at the hands' places" : far ? "far from the hands' places" : "near the hands' places",
+                            std::fabs(std::atan2(ph.x, -ph.z)) * 57.3f, ph.x < 0 ? "left" : "right",
+                            std::fabs(std::atan2(ph.y, -ph.z)) * 57.3f, ph.y < 0 ? "down" : "up", hv.dist);
+                    } else if (far && !hv.refused_logged && old_enough && hv.stats.checked() &&
+                               (pres >= g_show_presence || (!not_hand_spot && hv.stats.stays_put(now)))) {
+                        hv.refused_logged = true;  // shown before the hands' places: say so once
+                        const V3 ph = hp.bPoseIsValid ? inv_apply(hp.mDeviceToAbsoluteTracking, world) : V3{0, 0, 0};
+                        log("hole: %s refused far from the hands' places (%.2f m, check %.2f), %.0f deg %s %.0f deg %s, %.2f m from the head",
+                            h.side == 1 ? "right" : "left", pd, pres, std::fabs(std::atan2(ph.x, -ph.z)) * 57.3f,
+                            ph.x < 0 ? "left" : "right", std::fabs(std::atan2(ph.y, -ph.z)) * 57.3f, ph.y < 0 ? "down" : "up", hv.dist);
+                    }
                 }
                 // A confirmed hand moves its hole. A new, unconfirmed find (the same hand scored low at the edge of
                 // the view, or something else) leaves a held hole where it is until it is confirmed itself.
@@ -882,7 +1235,7 @@ int main(int argc, char** argv) {
         }
 
         g_not_hand.erase(std::remove_if(g_not_hand.begin(), g_not_hand.end(),
-                                        [&](const NotHandSpot& z) { return now - z.ns > kSpotKeepNs; }),
+                                        [&](const NotHandSpot& z) { return !z.calib && now - z.ns > kSpotKeepNs; }),
                          g_not_hand.end());
         handpeek::HolesPush out;
         handpeek::holes_off(out);
@@ -967,6 +1320,10 @@ int main(int argc, char** argv) {
         usleep(150000);
         ov->DestroyOverlay(panel_ov);
     }
+    save_room(mono_ns());
+    handview(false);
+    if (hv_sock >= 0) close(hv_sock);
+    guide_drop();
     tracker.stop();
     vrboot.stop();
     alpha_blending_off();

@@ -69,12 +69,16 @@ first install. The one SteamVR setting handpeek uses is on only while handpeek r
    - **Opacity** — how much of the passthrough shows in the hole
    - **Show after** — how long a hand must be seen before its hole opens (filters out false detections)
    - **Hold when lost** — how long a hole stays where a hand was when the tracker loses it
-   - **Quit Handpeek** — stops it; the holes close, and it stays off until you start it again. **Close** in its
-     menu in the bar (tap its icon) does the same.
    - **Start with SteamVR** — off at first. On, Handpeek starts each time SteamVR starts on the headset, and comes
-     back after SteamVR restarts; if you quit it, it stays off until SteamVR starts again.
+     back after SteamVR restarts; if you close it, it stays off until SteamVR starts again.
+   - **Glowing hands** — off at first. On, a glowing violet hand is drawn over each hand the tracker follows, all
+     the time, so you see what it sees. (It is always shown during the room calibration's second part.)
+   - **Room calibration** — tunes hand tracking to where you play (see below). The card shows what it found.
    - **SteamVR on the PC** — SteamVR's state on the PC, with **Start** or **Restart**, when
      [vrboot](https://github.com/ppeau/vrboot) is set up (optional, see below)
+
+To quit Handpeek: tap its icon in the dashboard's bar, then **Close**. The version is shown at the bottom right of
+the panel.
 
 Handpeek's icon in the dashboard's bar shows its state with a square like SteamVR's own:
 
@@ -87,13 +91,37 @@ Handpeek's icon in the dashboard's bar shows its state with a square like SteamV
 
 Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
 
+## Room calibration (play position)
+
+Do it once where you play, sitting as you play: in your seat, your sim rig or at your desk. Tap **Calibrate** in
+Handpeek's panel; a guide in front of you counts down (about 50 s):
+
+<img src="docs/calibration.png" alt="The calibration guide: Show your hands and play" width="600">
+
+1. **Sit as you play, then hide your hands, and look around as in a game.** Anything the tracker takes for a hand
+   now is something in your room: Handpeek remembers it and doesn't cut a hole there.
+2. **Show your hands and play.** Act as if you were playing: hands on your stick, wheel, mouse or armrests, moving as
+   in a game. A glowing hand shows you what the tracker sees. Handpeek learns **where your hands are when you
+   play**, and how well the tracker recognises them there.
+
+Then:
+
+- **Where your hands go when you play**, a hole opens more easily: a hand gripping a stick or resting on a mouse is
+  harder for the tracker to recognise.
+- **Far from those places** (beside your seat, close to your face), a hole needs a clear, high "this is a hand"
+  score, and something that just stays still there is no longer enough: that is where false hands come from.
+- The tracker also starts from your hand's size.
+
+Moved your seat or set up somewhere else? Calibrate again. Without a calibration Handpeek works as before. The
+calibration is kept in `~/.config/handpeek/room.conf` and `tracker.user.conf`; delete them to forget it.
+
 ## Start or restart SteamVR on the PC from the headset (optional)
 
 When the PC stream doesn't come back, or SteamVR isn't started on the PC, handpeek can start or restart it for you
 with [vrboot](https://github.com/ppeau/vrboot), a small free app (also by ppeau) with a part on the PC and a part on
 the Frame. handpeek works the same without it.
 
-1. In handpeek's panel, under *Quit Handpeek*: **Set up**. handpeek installs vrboot's Frame part (in your user
+1. At the bottom of handpeek's panel: **Set up**. handpeek installs vrboot's Frame part (in your user
    folder, no sudo).
 2. On the PC: install vrboot (one PowerShell command, see [its README](https://github.com/ppeau/vrboot#install)),
    then in its menu next to the clock, allow it through Windows Firewall and choose **Pair a Steam Frame**.
@@ -118,7 +146,11 @@ twice). Windows PCs only.
   starts it, sends it the head pose, projects each hand into each eye, and feeds the layer; quitting stops it.
 - False hands: a hole opens only on a hand the tracker's own "is this a hand?" check scores high, or that is found
   again where a hand just was, or that rests still. Lamps, window light or reflections that the tracker keeps
-  taking for a hand are learned while you play (no setup): in that direction, only a high check opens a hole.
+  taking for a hand are learned while you play (no setup): in that direction, only a high check opens a hole. The
+  [room calibration](#room-calibration-play-position) adds the spots seen with your hands hidden, and where your
+  hands are when you play.
+- Glowing hands: `handpeek-handview` (UmeFrame's hand view, with Ultraleap's GenericHand model) draws a glassy hand
+  at each tracked hand's real depth, in an overlay; it runs only while it is shown.
 
 **After a SteamOS / SteamVR update** the compositor's shaders may change. If handpeek does not recognise them,
 the layer leaves them untouched: you get the normal picture, without holes, until handpeek is updated.
@@ -180,7 +212,7 @@ a command into PowerShell: one going around runs a remote script.
 
 ## Turn off / uninstall
 
-- Without uninstalling: quit handpeek from its panel (it then uses no power, see [Power use](#power-use)). To keep
+- Without uninstalling: close handpeek from its icon's menu in the bar (it then uses no power, see [Power use](#power-use)). To keep
   it from cutting holes at all: `touch ~/.config/handpeek/holes-off`, then restart SteamVR (delete the file to
   re-enable).
 - Uninstall, from a terminal on the headset (or over SSH):
@@ -221,6 +253,7 @@ a command into PowerShell: one going around runs a remote script.
   Its models: [UmeTrack](https://github.com/facebookresearch/UmeTrack) by Meta (CC BY-NC 4.0: non-commercial
   use; converted for the Frame, see `engine/assets/tracker/models/umetrack/ATTRIBUTION.txt`) and MediaPipe's hand models
   (Apache 2.0). It runs on ONNX Runtime (MIT) and ncnn (BSD 3-Clause).
+- The glowing hand is Ultraleap's GenericHand model (Apache 2.0), as converted by UmeFrame.
 
 Full notices in [NOTICE](NOTICE).
 

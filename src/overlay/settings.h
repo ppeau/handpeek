@@ -37,6 +37,8 @@ struct Settings {
     int hands_mode = 0;       // holes around: 0 both hands, 1 the left hand only, 2 the right hand only
     bool stereo = true;       // place circles at the distance measured by the two colour cameras
     float smoothing = 0.2f;   // 0 = none, 0.9 = heavy (hand position)
+    bool ghost_hands = false;  // a glowing hand drawn over each tracked hand, all the time (it is always shown
+                               // during the room calibration's second part)
 
     void clamp() {
         diameter_cm = std::clamp(diameter_cm, 8, 60);
@@ -86,6 +88,7 @@ inline bool load_settings(const std::string& path, Settings& s) {
         else if (k == "fade_ms") s.fade_ms = i;
         else if (k == "hands_mode") s.hands_mode = i;
         else if (k == "stereo") s.stereo = i != 0;
+        else if (k == "ghost_hands") s.ghost_hands = i != 0;
         else if (k == "smoothing") s.smoothing = static_cast<float>(std::atof(v.c_str()));
     }
     s.clamp();
@@ -106,9 +109,9 @@ inline bool save_settings(const std::string& path, const Settings& s) {
                  "# handpeek settings (the dashboard panel writes this file; edits by hand are read within a second)\n"
                  "enabled = %d\ndiameter_cm = %d\nfeather_pct = %d\nopacity_pct = %d\nbrightness_pct = %d\n"
                  "test_disc = %d\nresolution = %d\nhold_ms = %d\nshow_after_ms = %d\nfade_ms = %d\nhands_mode = %d\n"
-                 "smoothing = %.2f\nstereo = %d\n",
+                 "smoothing = %.2f\nstereo = %d\nghost_hands = %d\n",
                  s.enabled ? 1 : 0, s.diameter_cm, s.feather_pct, s.opacity_pct, s.brightness_pct, s.test_disc ? 1 : 0,
-                 s.resolution, s.hold_ms, s.show_after_ms, s.fade_ms, s.hands_mode, s.smoothing, s.stereo);
+                 s.resolution, s.hold_ms, s.show_after_ms, s.fade_ms, s.hands_mode, s.smoothing, s.stereo, s.ghost_hands ? 1 : 0);
     std::fclose(f);
     return std::rename(tmp.c_str(), path.c_str()) == 0;
 }
