@@ -10,10 +10,11 @@ them, and the rest of the view stays the game.
 > Unofficial. Not affiliated with or endorsed by Valve.
 
 > [!CAUTION]
-> **Known Steam Frame bug (SteamOS 0.5.11, not handpeek): the right hand is tracked less well than the left.**
-> SteamOS gives a copy of the upper *left* tracking camera's picture where the upper *right* camera's should be,
-> so your right hand is seen by 2 cameras instead of 3. It happens with every app that uses the Frame's cameras,
-> and a factory reset doesn't fix it. handpeek ignores the copy. Reported to Valve: [SteamOS #3227](https://github.com/ValveSoftware/SteamOS/issues/3227). Details: [Known issue](#known-issue-the-right-hand-is-tracked-less-well-steamos-0511).
+> **Known Steam Frame bug (SteamOS 0.5.11, not handpeek): with the colour camera module attached, the right hand
+> is tracked less well than the left.** SteamOS then gives a copy of the upper *left* tracking camera's picture where
+> the upper *right* camera's should be, so your right hand is seen by 2 cameras instead of 3. It happens with every
+> app that uses the Frame's cameras, and a factory reset doesn't fix it. Without the colour module (after a full
+> reboot) all four cameras work. handpeek ignores the copy. Reported to Valve: [SteamOS #3227](https://github.com/ValveSoftware/SteamOS/issues/3227). Details: [Known issue](#known-issue-the-right-hand-is-tracked-less-well-steamos-0511).
 
 > [!WARNING]
 > **Steam Frame only.** handpeek works inside the Steam Frame's own SteamVR compositor (SteamOS on the headset),
@@ -68,9 +69,20 @@ first install. The one SteamVR setting handpeek uses is on only while handpeek r
    - **Opacity** — how much of the passthrough shows in the hole
    - **Show after** — how long a hand must be seen before its hole opens (filters out false detections)
    - **Hold when lost** — how long a hole stays where a hand was when the tracker loses it
-   - **Quit Handpeek** — stops it; the holes close.
+   - **Quit Handpeek** — stops it; the holes close, and it stays off until you start it again.
    - **SteamVR on the PC** — SteamVR's state on the PC, with **Start** or **Restart**, when
      [vrboot](https://github.com/ppeau/vrboot) is set up (optional, see below)
+
+Handpeek's icon in the dashboard's bar shows its state with a square like SteamVR's own:
+
+<img src="docs/icons.png" alt="Handpeek's icon: green square, orange square, red square, no square" width="600">
+
+- **Green:** the holes are on and the PC stream is there.
+- **Orange:** the PC stream is reconnecting (or the headset was just put back on).
+- **Red:** no PC stream for 3 s while you wear the headset. The holes only work in it.
+- **No square:** the holes are turned off.
+
+If SteamVR restarts on the headset while Handpeek runs, Handpeek waits for it and comes back on its own.
 
 Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
 
@@ -134,8 +146,8 @@ battery, it shortens a session by roughly a third.
 ## Known issue: the right hand is tracked less well (SteamOS 0.5.11)
 
 The Frame has four tracking cameras: two on the sides (`slam_left`, `slam_right`) and two on top (`upper_left`,
-`upper_right`). On SteamOS 0.5.11, SteamVR's camera service (not handpeek) gives **a copy of the upper left
-camera's picture** where the upper right camera's should be:
+`upper_right`). On SteamOS 0.5.11, **when the colour camera module (Arcturus) is attached**, SteamVR's camera service
+(not handpeek) gives **a copy of the upper left camera's picture** where the upper right camera's should be:
 
 - It opens `upper_right` on its own video node (its log says `TrackingCameraInit: index: 3. video device:
   /dev/video7`), but every frame there is byte for byte the same as `upper_left`'s on `/dev/video6`, noise included.
@@ -144,11 +156,25 @@ camera's picture** where the upper right camera's should be:
 - Others see the same: [QuestLHSync #100](https://github.com/CreoleVR/QuestLHSync/issues/100) (since a SteamVR
   update; a factory reset doesn't help).
 
-So the left hand can be seen by three cameras and the right hand only by two. handpeek's tracker ignores the copy (it
+**It comes from the colour camera module.** Tested on 2026-12-20 on the same Frame:
+
+| | Colour module attached | Colour module removed, full reboot |
+|---|---|---|
+| SteamVR's camera service log | `Upper cameras FPGA interleaving support: 1` | `Upper cameras FPGA interleaving support: 0` |
+| upper left / upper right frames | byte for byte the same | different (0 of 200 frames the same) |
+| Hand over the upper right lens | not seen: the left side of the room is shown | the hand fills the upper right picture |
+
+With the module, the two upper cameras share one link (the "FPGA interleaving") and the upper right one is left out,
+probably to leave room for the colour cameras. Removing the module and only restarting SteamVR is not enough: the
+headset must reboot. Thanks to Nintyboy245 (UmeFrame) for the hint.
+
+So with the colour module attached, the left hand can be seen by three cameras and the right hand only by two. handpeek's tracker ignores the copy (it
 would be the left camera's picture placed as the right camera). When Valve routes the upper right camera again, the
 tracker will use it.
 
-Reported to Valve on 2026-12-19: [ValveSoftware/SteamOS #3227](https://github.com/ValveSoftware/SteamOS/issues/3227). Beware of "fixes" posted in comments that ask you to paste
+Reported to Valve on 2026-12-19: [ValveSoftware/SteamOS #3227](https://github.com/ValveSoftware/SteamOS/issues/3227), with the colour module results
+[added on 2026-12-20](https://github.com/ValveSoftware/SteamOS/issues/3227#issuecomment-7891983845). Even if the
+limit is real, a camera that is off should be reported as missing, not replaced by a copy of another one. Beware of "fixes" posted in comments that ask you to paste
 a command into PowerShell: one going around runs a remote script.
 
 ## Turn off / uninstall

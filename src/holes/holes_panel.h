@@ -33,6 +33,37 @@ class HolesPanel {
 public:
     static constexpr int kW = 900, kH = 1430;
 
+    // The icon in the dashboard's bottom bar, drawn like SteamVR's own (measured on the headset): a grey glyph, no
+    // background, and a status square in the lower right corner with a transparent gap around it and a small glyph
+    // cut out of it (badge alpha 0: no square).
+    static std::vector<uint8_t> icon(int n, Rgba badge) {
+        Canvas c(n, n);  // transparent
+        const float s = n / 100.0f;
+    // Layout measured on SteamVR's own bar icons: the glyph fills a box, the square is half the box and centred
+    // on its lower right corner, with a thin transparent gap; glyph box + square are centred in the picture.
+        const float k = 1.4f * s;  // glyph box 0..77 (5 lower, to sit as low as SteamVR's), the hand ~73 tall
+        hand(c, 38.5f * s + 7 * k, 40.4f * s + 2.2f * k, k, kIconGlyph);
+        if (badge.a) {
+            Canvas gap(n, n), mark(n, n);
+            paint::rrect(gap, 51 * s, 51 * s, 52 * s, 52 * s, 10 * s, kWhite);
+            cut(c, gap);
+            paint::rrect(c, 54 * s, 54 * s, 46 * s, 46 * s, 7 * s, badge);  // SteamVR's square size on screen
+            const float m = 0.58f * s;  // small hand, centred in the square
+            hand(mark, 77 * s + 7 * m, 77 * s + 2.2f * m, m, kWhite);
+            cut(c, mark);
+        }
+        return std::vector<uint8_t>(c.data(), c.data() + static_cast<size_t>(n) * n * 4);
+    }
+    // Make c transparent wherever m is drawn.
+    static void cut(Canvas& c, const Canvas& m) {
+        uint8_t* p = c.pixels();
+        const uint8_t* q = m.data();
+        for (size_t i = 0, e = static_cast<size_t>(c.width()) * c.height(); i < e; ++i)
+            p[i * 4 + 3] = static_cast<uint8_t>(p[i * 4 + 3] * (255 - q[i * 4 + 3]) / 255);
+    }
+    static constexpr Rgba kIconGreen{89, 191, 64, 255}, kIconOrange{255, 149, 0, 255}, kIconRed{255, 95, 87, 255}, kIconNone{0, 0, 0, 0},
+        kIconGlyph{140, 146, 153, 255};  // Steam's green; SteamVR's glyph grey
+
     // inward: how far each eye's hole is moved toward the nose (thousandths of the picture);
     // up: how far the holes are moved up (thousandths of the picture).
     // depth: % of the real eye spacing used to place each eye's hole.
@@ -131,7 +162,7 @@ public:
 private:
     static constexpr Rgba kBg{14, 20, 27, 255}, kCard{31, 35, 41, 255}, kButton{42, 48, 56, 255},
         kText{220, 222, 223, 255}, kMuted{139, 146, 154, 255}, kWhite{255, 255, 255, 255}, kAccent{26, 159, 255, 255},
-        kTrack{61, 68, 80, 255};
+        kTrack{61, 68, 80, 255}, kIconGrey{142, 142, 147, 255};
 
     struct Hit {
         int x, y, w, h;
@@ -194,12 +225,13 @@ private:
         f.regular.draw(c_, x + 20 + 26 + 12, y + h / 2 + f.regular.cap_height(27) / 2, label, 27, text);
     }
     // An open hand (palm and fingers as rounded strokes), centred at (cx, cy); scale 1 is ~56 px tall.
-    void hand_icon(float cx, float cy, float k, Rgba col) {
+    void hand_icon(float cx, float cy, float k, Rgba col) { hand(c_, cx, cy, k, col); }
+    static void hand(Canvas& c, float cx, float cy, float k, Rgba col) {
         const float r = 3.4f * k;
-        paint::rrect(c_, cx - 14 * k, cy - 2 * k, 28 * k, 26 * k, 10 * k, col);  // palm
+        paint::rrect(c, cx - 14 * k, cy - 2 * k, 28 * k, 26 * k, 10 * k, col);  // palm
         const float fx[4] = {-11, -3.7f, 3.7f, 11}, top[4] = {-19, -25, -23, -16};
-        for (int i = 0; i < 4; ++i) paint::capsule(c_, cx + fx[i] * k, cy, cx + fx[i] * k, cy + top[i] * k, r, col);
-        paint::capsule(c_, cx - 13 * k, cy + 12 * k, cx - 24 * k, cy + 1 * k, r, col);  // thumb
+        for (int i = 0; i < 4; ++i) paint::capsule(c, cx + fx[i] * k, cy, cx + fx[i] * k, cy + top[i] * k, r, col);
+        paint::capsule(c, cx - 13 * k, cy + 12 * k, cx - 24 * k, cy + 1 * k, r, col);  // thumb
     }
     // Left / Both / Right: which hands get a hole (mode: 0 both, 1 left, 2 right).
     void segmented(float x, float y, float w, float h, int mode) {
