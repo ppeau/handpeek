@@ -61,7 +61,7 @@ first install. The one SteamVR setting handpeek uses is on only while handpeek r
 2. In the headset's menu bar: **+ › Launch a program › Handpeek**.
 3. Its panel appears in the bar. Everything you change there applies at once:
 
-   <img src="docs/panel.png" alt="The Handpeek panel in the SteamVR dashboard" width="420">
+   <img src="docs/panel.png" alt="The Handpeek panel in the SteamVR dashboard" width="640">
 
    - **PC link / Camera / hands** — status at a glance (green: fine, yellow: reconnecting, red: needs you)
    - **Holes** — on / off

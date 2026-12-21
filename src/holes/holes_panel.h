@@ -38,7 +38,7 @@ struct PcCard {
 
 class HolesPanel {
 public:
-    static constexpr int kW = 900, kH = 1654;
+    static constexpr int kW = 1440, kH = 1110;
     std::string version;  // shown at the bottom ("v1.2.0"), from the install's VERSION file
 
     // The icon in the dashboard's bottom bar, drawn like SteamVR's own (measured on the headset): a grey glyph, no
@@ -109,7 +109,7 @@ public:
         }
 
         // holes switch card, with which hands get a hole
-        const float cardy = 200, toph = 120, cardh = 214;
+        const float cardy = 200, toph = 120, cardh = 120;
         paint::rrect(c_, m, cardy, kW - 2 * m, cardh, 20, kCard);
         hand_icon(m + 62, cardy + toph / 2, 1.0f, kAccent);
         f.bold.draw(c_, m + 120, cardy + toph / 2 + f.bold.cap_height(38) / 2, s.enabled ? "Holes on" : "Holes off",
@@ -117,21 +117,21 @@ public:
         toggle(kW - m - 28 - 104, cardy + (toph - 58) / 2, s.enabled);
         hits_.push_back({static_cast<int>(m), static_cast<int>(cardy), static_cast<int>(kW - 2 * m),
                          static_cast<int>(toph), HoleAction::Toggle});
-        segmented(m + 24, cardy + toph, kW - 2 * m - 48, 70, s.hands_mode);
+        segmented(m + 360, cardy + (toph - 70) / 2, kW - 2 * m - 360 - 28 - 104 - 40, 70, s.hands_mode);
 
         // tiles
-        const float ty = 430, th = 150, gap = 16, tw = (kW - 2 * m - gap) / 2;
+        const float ty = cardy + cardh + 16, th = 150, gap = 16, tw = (kW - 2 * m - 3 * gap) / 4;
         auto col = [&](int i) { return m + i * (tw + gap); };
         tile(col(0), ty, tw, th, "SIZE", std::to_string(s.diameter_cm), "cm", HoleAction::SizeDown, HoleAction::SizeUp);
         tile(col(1), ty, tw, th, "EDGE FADE", std::to_string(s.feather_pct), "%", HoleAction::FeatherDown,
              HoleAction::FeatherUp);
-        tile(col(0), ty + (th + gap), tw, th, "INWARD", std::to_string(inward), "", HoleAction::InDown, HoleAction::InUp);
-        tile(col(1), ty + (th + gap), tw, th, "HEIGHT", std::to_string(up), "", HoleAction::UpDown, HoleAction::UpUp);
-        tile(col(0), ty + 2 * (th + gap), tw, th, "DEPTH", std::to_string(depth), "%", HoleAction::DepthDown,
+        tile(col(2), ty, tw, th, "INWARD", std::to_string(inward), "", HoleAction::InDown, HoleAction::InUp);
+        tile(col(3), ty, tw, th, "HEIGHT", std::to_string(up), "", HoleAction::UpDown, HoleAction::UpUp);
+        tile(col(0), ty + (th + gap), tw, th, "DEPTH", std::to_string(depth), "%", HoleAction::DepthDown,
              HoleAction::DepthUp);
-        tile(col(1), ty + 2 * (th + gap), tw, th, "OPACITY", std::to_string(s.opacity_pct), "%", HoleAction::OpacityDown,
+        tile(col(1), ty + (th + gap), tw, th, "OPACITY", std::to_string(s.opacity_pct), "%", HoleAction::OpacityDown,
              HoleAction::OpacityUp);
-        tile(col(0), ty + 3 * (th + gap), tw, th, "SHOW AFTER", std::to_string(s.show_after_ms), "ms",
+        tile(col(2), ty + (th + gap), tw, th, "SHOW AFTER", std::to_string(s.show_after_ms), "ms",
              HoleAction::ShowDown, HoleAction::ShowUp);
         {
             std::string hv, hu = "s";
@@ -141,24 +141,24 @@ public:
                 std::snprintf(b, sizeof b, s.hold_ms % 1000 ? "%.1f" : "%.0f", s.hold_ms / 1000.0);
                 hv = b;
             }
-            tile(col(1), ty + 3 * (th + gap), tw, th, "HOLD WHEN LOST", hv, hu, HoleAction::HoldDown, HoleAction::HoldUp);
+            tile(col(3), ty + (th + gap), tw, th, "HOLD WHEN LOST", hv, hu, HoleAction::HoldDown, HoleAction::HoldUp);
         }
 
         // (no Quit button: "Close" in Handpeek's menu in the dashboard's bar quits it)
         // "Start with SteamVR": off unless the user turns it on
-        const float ay = ty + 4 * (th + gap) + 8, ah = 84;
-        paint::rrect(c_, m, ay, kW - 2 * m, ah, 20, kCard);
+        const float ay = ty + 2 * (th + gap), ah = 84, hw = (kW - 2 * m - gap) / 2, gx = m + hw + gap;
+        paint::rrect(c_, m, ay, hw, ah, 20, kCard);
         f.bold.draw(c_, m + 32, ay + ah / 2 + f.bold.cap_height(30) / 2, "Start with SteamVR", 30, kWhite);
-        toggle(kW - m - 28 - 104, ay + (ah - 58) / 2, autostart);
-        hits_.push_back({static_cast<int>(m), static_cast<int>(ay), static_cast<int>(kW - 2 * m), static_cast<int>(ah),
+        toggle(m + hw - 28 - 104, ay + (ah - 58) / 2, autostart);
+        hits_.push_back({static_cast<int>(m), static_cast<int>(ay), static_cast<int>(hw), static_cast<int>(ah),
                          HoleAction::Autostart});
 
         // "Glowing hands": a glowing hand over each hand, all the time
-        const float gy = ay + ah + 16;
-        paint::rrect(c_, m, gy, kW - 2 * m, ah, 20, kCard);
-        f.bold.draw(c_, m + 32, gy + ah / 2 + f.bold.cap_height(30) / 2, "Glowing hands", 30, kWhite);
-        toggle(kW - m - 28 - 104, gy + (ah - 58) / 2, s.ghost_hands);
-        hits_.push_back({static_cast<int>(m), static_cast<int>(gy), static_cast<int>(kW - 2 * m), static_cast<int>(ah),
+        const float gy = ay;
+        paint::rrect(c_, gx, gy, hw, ah, 20, kCard);
+        f.bold.draw(c_, gx + 32, gy + ah / 2 + f.bold.cap_height(30) / 2, "Glowing hands", 30, kWhite);
+        toggle(gx + hw - 28 - 104, gy + (ah - 58) / 2, s.ghost_hands);
+        hits_.push_back({static_cast<int>(gx), static_cast<int>(gy), static_cast<int>(hw), static_cast<int>(ah),
                          HoleAction::Ghost});
 
         const float ry = gy + ah + 16;
@@ -339,16 +339,16 @@ private:
         paint::rrect(c_, x, y, w, h, 20, kCard);
         f.regular.draw(c_, x + 26, y + 46, label, 25, kMuted);
         const float rowy = y + 100;
-        round_button(x + 26 + 36, rowy, false, down);
-        round_button(x + w - 26 - 36, rowy, true, up);
+        round_button(x + 20 + 36, rowy, false, down);
+        round_button(x + w - 20 - 36, rowy, true, up);
         // the value between the buttons, smaller when it is a word that would not fit ("Always")
-        const float room = w - 2 * (26 + 72 + 26), uw = unit.empty() ? 0 : 8 + f.regular.width(unit, 28);
-        float vs = 56;
+        const float room = w - 2 * (20 + 72 + 12), uw = unit.empty() ? 0 : 6 + f.regular.width(unit, 24);
+        float vs = 46;  // the same size in every tile (fits "200 ms"); only a word ("Always") gets smaller
         while (vs > 30 && f.bold.width(value, vs) + uw > room) vs -= 2;
         const float vw = f.bold.width(value, vs);
         const float vx = x + (w - vw - uw) / 2, vb = rowy + f.bold.cap_height(vs) / 2;
         f.bold.draw(c_, vx, vb, value, vs, kWhite);
-        if (!unit.empty()) f.regular.draw(c_, vx + vw + 8, vb, unit, 28, kMuted);
+        if (!unit.empty()) f.regular.draw(c_, vx + vw + 6, vb, unit, 24, kMuted);
     }
 
     Canvas c_{kW, kH};

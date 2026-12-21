@@ -724,7 +724,8 @@ int main(int argc, char** argv) {
     };
     if (have_vk) {
         if (ov->CreateDashboardOverlay("handpeek.holes.panel", "Handpeek", &panel_ov, &thumb_ov) == vr::VROverlayError_None) {
-            ov->SetOverlayWidthInMeters(panel_ov, 2.0f);
+            // 2 m for every 900 pixels of width: the text keeps the size it had in the tall panel
+            ov->SetOverlayWidthInMeters(panel_ov, 2.0f * handpeek::HolesPanel::kW / 900.0f);
             ov->SetOverlayInputMethod(panel_ov, vr::VROverlayInputMethod_Mouse);
             vr::HmdVector2_t scale{static_cast<float>(handpeek::HolesPanel::kW), static_cast<float>(handpeek::HolesPanel::kH)};
             ov->SetOverlayMouseScale(panel_ov, &scale);
