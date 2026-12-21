@@ -9,6 +9,10 @@ them, and the rest of the view stays the game.
 
 > Unofficial. Not affiliated with or endorsed by Valve.
 
+> [!IMPORTANT]
+> **Work in progress.** handpeek is a personal project I built for my own sim rig and share as is, for free. It's
+> still being built and changes often, so expect bugs. Test it at your own risk.
+
 > [!CAUTION]
 > **Known Steam Frame bug (SteamOS 0.5.11, not handpeek): with the colour camera module attached, the right hand
 > is tracked less well than the left.** SteamOS then gives a copy of the upper *left* tracking camera's picture where
