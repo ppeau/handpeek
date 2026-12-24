@@ -43,6 +43,7 @@
 #include "holes/shaders.h"
 #include "room/room_keeper.h"
 #include "tracker/hands_client.h"
+#include "ui/bar_icon.h"
 #include "vr/vk_textures.h"
 #include "output/packet.h"
 #include "overlay/settings.h"
@@ -213,69 +214,9 @@ bool unregister_app() {
 // Status of the dashboard icon: green square = the PC stream is here and the holes are on,
 // orange square = no PC stream, grey hand and no square = holes turned off in the panel.
 enum class Dot { None, Green, Orange, Red, Grey };
-std::vector<uint8_t> status_icon(int n, Dot dot);
-// The bar icon goes out taller than wide, with empty rows on top, so it sits as low as SteamVR's own icons.
-constexpr int kIconW = 96, kIconPad = 20;
-std::vector<uint8_t> pad_icon(const std::vector<uint8_t>& sq) {
-    std::vector<uint8_t> out(static_cast<size_t>(kIconW) * (kIconW + kIconPad) * 4, 0);
-    std::copy(sq.begin(), sq.end(), out.begin() + static_cast<size_t>(kIconW) * kIconPad * 4);
-    return out;
-}
 std::vector<uint8_t> status_icon(int n, Dot dot) {
     using P = handpeek::HolesPanel;
     return P::icon(n, dot == Dot::Green ? P::kIconGreen : dot == Dot::Orange ? P::kIconOrange : dot == Dot::Red ? P::kIconRed : P::kIconNone);
-}
-
-// A PNG file of an RGBA picture (not compressed: the icon is small), for IVROverlay::SetOverlayFromFile.
-bool write_png(const std::string& path, const uint8_t* rgba, int w, int h) {
-    static uint32_t table[256];
-    if (!table[1])
-        for (uint32_t i = 0; i < 256; ++i) {
-            uint32_t c = i;
-            for (int k = 0; k < 8; ++k) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            table[i] = c;
-        }
-    std::vector<uint8_t> out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-    auto be32 = [](std::vector<uint8_t>& v, uint32_t x) {
-        for (int s = 24; s >= 0; s -= 8) v.push_back(static_cast<uint8_t>(x >> s));
-    };
-    auto chunk = [&](const char* type, const std::vector<uint8_t>& data) {
-        be32(out, static_cast<uint32_t>(data.size()));
-        const size_t from = out.size();
-        out.insert(out.end(), type, type + 4);
-        out.insert(out.end(), data.begin(), data.end());
-        uint32_t c = 0xFFFFFFFFu;
-        for (size_t i = from; i < out.size(); ++i) c = table[(c ^ out[i]) & 0xFF] ^ (c >> 8);
-        be32(out, c ^ 0xFFFFFFFFu);
-    };
-    std::vector<uint8_t> hdr;
-    be32(hdr, static_cast<uint32_t>(w)), be32(hdr, static_cast<uint32_t>(h));
-    hdr.insert(hdr.end(), {8, 6, 0, 0, 0});  // 8 bits, RGBA
-    chunk("IHDR", hdr);
-    std::vector<uint8_t> raw;  // each row: filter byte 0, then the pixels
-    for (int y = 0; y < h; ++y) {
-        raw.push_back(0);
-        raw.insert(raw.end(), rgba + static_cast<size_t>(y) * w * 4, rgba + static_cast<size_t>(y + 1) * w * 4);
-    }
-    std::vector<uint8_t> z = {0x78, 0x01};  // zlib, stored blocks
-    uint32_t a = 1, b = 0;
-    for (uint8_t v : raw) a = (a + v) % 65521, b = (b + a) % 65521;
-    for (size_t i = 0; i < raw.size();) {
-        const size_t n = std::min<size_t>(65535, raw.size() - i);
-        z.push_back(i + n == raw.size() ? 1 : 0);
-        z.push_back(static_cast<uint8_t>(n)), z.push_back(static_cast<uint8_t>(n >> 8));
-        z.push_back(static_cast<uint8_t>(~n)), z.push_back(static_cast<uint8_t>(~n >> 8));
-        z.insert(z.end(), raw.begin() + i, raw.begin() + i + n);
-        i += n;
-    }
-    be32(z, (b << 16) | a);
-    chunk("IDAT", z);
-    chunk("IEND", {});
-    FILE* f = fopen((path + ".tmp").c_str(), "wb");
-    if (!f) return false;
-    const bool ok = fwrite(out.data(), 1, out.size(), f) == out.size();
-    fclose(f);
-    return ok && rename((path + ".tmp").c_str(), path.c_str()) == 0;
 }
 
 // The PC stream is there right now: the compositor layer drew it with handpeek's shader in the last 1.5 s.
@@ -308,7 +249,8 @@ bool set_autostart(bool on) {
             "[Service]\nExecStart=/bin/sh -c 'last=; while :; do p=$$(pgrep -x vrcompositor | head -n1); "
             "if [ -n \"$$p\" ] && [ \"$$p\" != \"$$last\" ]; then last=$$p; sleep 5; "
             "systemctl --user -q is-active handpeek-holes.service || /usr/bin/systemd-run --user --unit=handpeek-holes "
-            "--collect --setenv=HANDPEEK_RELAUNCHED=1 %%h/.local/share/handpeek/current/bin/handpeek-holes; fi; sleep 3; done'\n"
+            "--collect --property=ExecStopPost=%%h/.local/share/peekengine/bin/peek-settle "
+            "--setenv=HANDPEEK_RELAUNCHED=1 %%h/.local/share/handpeek/current/bin/handpeek-holes; fi; sleep 3; done'\n"
             "Restart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n");
     fclose(f);
     const int r = system("/usr/bin/systemctl --user daemon-reload && /usr/bin/systemctl --user enable --now "
@@ -384,7 +326,6 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (relaunched) log("started with SteamVR");
-    alpha_blending_on();
     if (made) log("new compositor shaders: SteamVR must restart once for them");
 
     // Shared file
@@ -400,10 +341,10 @@ int main(int argc, char** argv) {
     if (shm == MAP_FAILED) return 1;
     shm->magic = handpeek::kHolesMagic;
 
-    peek::HandsClient tracker;
-    if (!tracker.start("handpeek", peek::kHandpeekPort))
-        log("can't listen for hands on 127.0.0.1:%d: another program has it", peek::kHandpeekPort);
-    const int udp = tracker.fd();
+    // Both cost power, so they are on only while something uses them (see the main loop).
+    peek::HandsClient tracker;  // the hand tracker: it stops by itself a few seconds after the last app left it
+    bool hands_wanted = false, holes_wanted = false;
+    int64_t hands_since_ns = 0, blending_check_ns = 0;
     peek::HandView hand_view("handpeek", exe_dir_path());
 
     const std::string conf = handpeek::config_path();
@@ -421,28 +362,19 @@ int main(int argc, char** argv) {
     handpeek::VkTextures vk;
     const bool have_vk = vk.init(e);
     if (!have_vk) log("no panel: %s", e.c_str());
-    // The bar icon goes to SteamVR as a PNG file (SetOverlayFromFile), one per state, not as a Vulkan texture.
-    // Steam's bar on the Frame loads the icon as a web picture and loads it again only when SteamVR sends
-    // VREvent_DashboardThumbChanged. Measured on SteamVR 2.19 (2026-12-20): SetOverlayTexture on the icon sends that
-    // event for the first one or two textures of a run and never again (same texture rewritten, another texture,
-    // another size, ClearOverlayTexture first: all the same), so the bar kept the first colour. SetOverlayFromFile
-    // sends it every time.
     handpeek::VkTextures::Target panel_tex;
     vr::VROverlayHandle_t panel_ov = vr::k_ulOverlayHandleInvalid, thumb_ov = vr::k_ulOverlayHandleInvalid;
     if (have_vk) vk.own(panel_tex);
-    bool thumb_drawn[5] = {};
-    auto show_icon = [&](Dot dot) {
-        if (thumb_ov == vr::k_ulOverlayHandleInvalid) return false;
-        const std::string file = "/run/user/" + std::to_string(getuid()) + "/handpeek-icon-" + std::to_string(static_cast<int>(dot)) + ".png";
-        bool& drawn = thumb_drawn[static_cast<int>(dot)];
-        if (!drawn) {  // the first time in this run: write the file
-            auto icon = pad_icon(status_icon(kIconW, dot));
-            drawn = write_png(file, icon.data(), kIconW, kIconW + kIconPad);
-        }
-        return drawn && ov->SetOverlayFromFile(thumb_ov, file.c_str()) == vr::VROverlayError_None;
-    };
+    peek::BarIcon bar;  // ready before the bar sees the app
+    {
+        std::vector<std::vector<uint8_t>> pictures;
+        for (Dot d : {Dot::None, Dot::Green, Dot::Orange, Dot::Red, Dot::Grey}) pictures.push_back(status_icon(peek::BarIcon::kW, d));
+        bar.prepare("handpeek", pictures);
+    }
+    bar.want(static_cast<int>(Dot::Orange));  // until the first status check
     if (have_vk) {
         if (ov->CreateDashboardOverlay("handpeek.holes.panel", "Handpeek", &panel_ov, &thumb_ov) == vr::VROverlayError_None) {
+            bar.update(thumb_ov, mono_ns());
             // 2 m for every 900 pixels of width: the text keeps the size it had in the tall panel
             ov->SetOverlayWidthInMeters(panel_ov, 2.0f * handpeek::HolesPanel::kW / 900.0f);
             ov->SetOverlayInputMethod(panel_ov, vr::VROverlayInputMethod_Mouse);
@@ -450,7 +382,6 @@ int main(int argc, char** argv) {
             ov->SetOverlayMouseScale(panel_ov, &scale);
             // "Close" in the panel's menu in the dashboard's bar (like app windows): sends VREvent_OverlayClosed.
             ov->SetOverlayFlag(panel_ov, vr::VROverlayFlags_EnableControlBarClose, true);
-            show_icon(Dot::Orange);  // until the first status check
         } else {
             log("can't add the dashboard panel");
         }
@@ -464,11 +395,6 @@ int main(int argc, char** argv) {
         while (!panel.version.empty() && (panel.version.back() == '\n' || panel.version.back() == ' ')) panel.version.pop_back();
     }
     handpeek::HoleStatus status;
-    Dot shown_dot = Dot::None;
-    // The bar sometimes misses an icon change (two in the same second at start, measured 2026-12-21: it then shows a
-    // question mark until the next change). The icon is set again 2 s after each change and each time the dashboard
-    // opens.
-    int64_t icon_again_ns = 0;
     handpeek::VrbootLink vrboot;  // SteamVR on the PC, through vrboot when it is installed
     vrboot.start();
     handpeek::VrbootLink::Status pc_status;
@@ -521,18 +447,31 @@ int main(int argc, char** argv) {
             }
         }
 
+        // Holes off: no passthrough setting. No glowing hands and no calibration either: no hand tracker.
+        const bool want_hands = set.enabled || set.ghost_hands || calib.active();
+        if (want_hands != hands_wanted) {
+            hands_wanted = want_hands, hands_since_ns = now;
+            if (!want_hands) tracker.stop();
+            else if (!tracker.start("handpeek", peek::kHandpeekPort))
+                log("can't listen for hands on 127.0.0.1:%d: another program has it", peek::kHandpeekPort);
+            log("hand tracker %s", want_hands ? "wanted" : "not needed");
+        }
+        const int udp = tracker.fd();
+        room.paused(!want_hands);
+        if (set.enabled && (!holes_wanted || now > blending_check_ns)) alpha_blending_on(), blending_check_ns = now + 2000000000LL;
+        if (!set.enabled && holes_wanted) alpha_blending_off();
+        holes_wanted = set.enabled;
+
         // SteamVR events and panel clicks
         vr::VREvent_t ev;
         while (vr::VRSystem()->PollNextEvent(&ev, sizeof(ev)))
             if (ev.eventType == vr::VREvent_Quit) {
                 vr::VRSystem()->AcknowledgeQuit_Exiting();
                 g_stop = true;
-            } else if (ev.eventType == vr::VREvent_DashboardActivated && shown_dot != Dot::None) {
-                icon_again_ns = now + 500000000LL;
             }
-        if (icon_again_ns && now > icon_again_ns) {
-            icon_again_ns = 0;
-            if (shown_dot != Dot::None) show_icon(shown_dot);
+        if (bar.update(thumb_ov, now)) {
+            const Dot dot = static_cast<Dot>(bar.shown());
+            log("icon: %s%s", dot == Dot::Green ? "green" : dot == Dot::Orange ? "orange" : dot == Dot::Red ? "red" : "no square", bar.ok() ? "" : " (not shown)");
         }
         while (panel_ov != vr::k_ulOverlayHandleInvalid && ov->PollNextOverlayEvent(panel_ov, &ev, sizeof(ev))) {
             if (ev.eventType == vr::VREvent_OverlayClosed) {  // "Close" in the bar: the same as Quit Handpeek
@@ -618,7 +557,8 @@ int main(int argc, char** argv) {
             last_status = now;
             handpeek::HoleStatus st;
             for (auto& hv : hands) st.hands += hv.have && now - hv.seen_ns < 300000000;
-            st.tracker = packets_seen_ns && now - packets_seen_ns < 2000000000LL;
+            // (not an error while it isn't needed, or in its first seconds)
+            st.tracker = !hands_wanted || now - hands_since_ns < 8000000000LL || (packets_seen_ns && now - packets_seen_ns < 2000000000LL);
             st.compositor = stream_live(now);
             if (st.compositor) stream_seen_ns = now;
             if (st.compositor != stream_was) log("PC stream %s", st.compositor ? "is here" : "is gone");
@@ -638,13 +578,7 @@ int main(int argc, char** argv) {
             st.link = st.compositor ? 0 : lost ? 2 : 1;
             {  // the icon follows the panel's PC link chip: green here, orange reconnecting, red lost
                 const Dot dot = !set.enabled ? Dot::Grey : st.link == 0 ? Dot::Green : st.link == 1 ? Dot::Orange : Dot::Red;
-                if (dot != shown_dot && thumb_ov != vr::k_ulOverlayHandleInvalid) {
-                    const bool ok = show_icon(dot);
-                    log("icon: %s%s", dot == Dot::Green ? "green" : dot == Dot::Orange ? "orange" : dot == Dot::Red ? "red" : "no square",
-                        ok ? "" : " (not shown)");
-                    shown_dot = dot;
-                    icon_again_ns = now + 2000000000LL;
-                }
+                bar.want(static_cast<int>(dot));
             }
             if (st.link == 2) {  // warn, then every 5 min while it lasts
                 if (!stream_warned_ns || now - stream_warned_ns > 300000000000LL) {
@@ -792,7 +726,7 @@ int main(int argc, char** argv) {
         if (shown) {
             usleep(5000);
         } else if (!set.enabled) {
-            usleep(100000);  // holes off: only the panel, SteamVR events and the hand count; packets wait in the socket
+            usleep(100000);  // holes off: only the panel and SteamVR events
         } else {
             // No hole to draw: sleep until the tracker sends hands (or 100 ms, for the panel and SteamVR events).
             pollfd pf{udp, POLLIN, 0};

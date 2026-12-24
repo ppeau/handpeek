@@ -65,7 +65,8 @@ SteamOS is modified), and the parts shared with Zonepeek (the hand tracker and i
    <img src="docs/panel.png" alt="The Handpeek panel in the SteamVR dashboard" width="640">
 
    - **PC link / Camera / hands** — status at a glance (green: fine, yellow: reconnecting, red: needs you)
-   - **Holes** — on / off
+   - **Holes** — on / off. Off, the hand tracker and the passthrough setting stop too (unless **Glowing hands** is on), so
+     the holes need a few seconds to come back
    - **Left hand / Both hands / Right hand** — which hands get a hole
    - **Size** — hole size at the hand (cm)
    - **Edge fade** — how soft the edge is
@@ -159,8 +160,8 @@ twice). Windows PCs only.
 
 - SteamVR has a setting, `camera/forceSceneAlphaBlending`, that makes the compositor draw the camera passthrough
   wherever the streamed picture's alpha is below 1 ([openvr#1926](https://github.com/ValveSoftware/openvr/issues/1926)).
-  handpeek turns it on when it starts and off when it quits (it takes effect in about 30 s, without restarting
-  SteamVR). If something else had turned it on, handpeek leaves it on.
+  handpeek has it on only while the holes are on, and turns it off when it quits (it takes effect in about 30 s, without
+  restarting SteamVR). If something else had turned it on, handpeek leaves it on.
 - `libpeek_holes_layer.so` is a Vulkan layer that loads only into `vrcompositor`. When the compositor loads two
   of its shaders (the PC-stream shader and the foveal-sharpening one), the layer uses variants instead that write
   an alpha of 0 in the holes, with the hole positions read from shared memory.
@@ -183,7 +184,7 @@ the layer leaves them untouched: you get the normal picture, without holes, unti
 
 ## Power use
 
-Measured on a Steam Frame (SteamOS 0.5.11) with its own power sensors (the whole headset), streaming the PC
+These numbers are from Handpeek 1.1. Handpeek 2 has not been measured yet. Measured on a Steam Frame (SteamOS 0.5.11) with its own power sensors (the whole headset), streaming the PC
 desktop, sitting still, 30 s per line:
 
 | | Headset power |
@@ -195,12 +196,36 @@ desktop, sitting still, 30 s per line:
 
 - The setting that lets the passthrough show through the holes keeps the headset computing the passthrough depth
   mesh all the time: about **3 W**, holes or not.
-- The hand tracker adds **1.2 to 1.9 W**, more when hands are in view. It runs only while an app uses it: Handpeek and Zonepeek together run one tracker.
+- The hand tracker adds **1.2 to 1.9 W**, more when hands are in view. It runs only while an app uses it: Handpeek and
+  Zonepeek together run one tracker.
+- **Holes off** in the panel stops both. Closing Handpeek does too.
+- If Handpeek crashes or the battery runs out while the setting is on, a small clean-up service turns it back off, at the
+  latest when SteamVR next runs. It ends at once when there is nothing to do.
 - So handpeek costs about **4 to 5 W** while it runs, and nothing once you quit it (since v1.1.1; earlier versions
   left the setting on, see [uninstall](#turn-off--uninstall)).
 
 On a sim rig, where the headset is usually plugged in the whole time, that costs nothing in battery life. On
 battery, it shortens a session by roughly a third.
+
+## Troubleshooting
+
+- **Handpeek isn't in the menu:** run the installer again, then restart SteamVR.
+- **The icon is red, or the panel says "Not connected to SteamVR on the PC":** the PC stream is gone. Reconnect the
+  headset to SteamVR on the PC.
+- **Everything is green while you stream, or the PC's windows don't show:** check that Windows isn't locked. Unlock the PC, then
+  reconnect the headset to SteamVR.
+- **The holes stay closed although everything is green:** restart SteamVR once (needed after the first install). After a
+  SteamOS or SteamVR update, run the installer again, then restart SteamVR.
+- **The panel says the camera is off:** turn the headset's camera on in SteamVR's settings.
+- **UmeFrame:** its hand tracker and Handpeek's can't use the cameras at the same time. UmeFrame's is paused while Handpeek
+  tracks your hands, and comes back by itself afterwards.
+- **SteamVR has a problem and you want to rule Handpeek out:** this turns off everything SteamVR loads for Handpeek and Zonepeek.
+  Then restart SteamVR. Run the installer to put it back.
+
+  ```bash
+  rm -f ~/.config/systemd/user/steamvr.service.d/peek-camtap.conf ~/.local/share/vulkan/implicit_layer.d/peek_holes.json
+  systemctl --user daemon-reload
+  ```
 
 ## Known issue: the right hand is tracked less well (SteamOS 0.5.11)
 
@@ -248,8 +273,8 @@ a command into PowerShell: one going around runs a remote script.
   ```
 
   It quits handpeek, turns `camera/forceSceneAlphaBlending` back off if handpeek turned it on, removes handpeek
-  from SteamVR's apps and deletes all its files. The parts shared with Zonepeek stay as long as Zonepeek is
-  installed. Then restart SteamVR if it says so. If you set up vrboot from handpeek's panel,
+  from SteamVR's apps and deletes all its files, your settings and room calibration included. The parts shared with
+  Zonepeek stay as long as Zonepeek is installed, and the learned rooms as long as you have zones. Then restart SteamVR if it says so. If you set up vrboot from handpeek's panel,
   it stays; the uninstall tells you how to remove it too.
 - Uninstalled an earlier version by hand? The setting may still be on and cost about 3 W. Turn it off on the
   headset (takes effect in about 30 s, no restart needed):
@@ -266,7 +291,7 @@ a command into PowerShell: one going around runs a remote script.
   with `git clone --recurse-submodules`, or run `git submodule update --init --recursive`). The engine has the hand tracker, the
   compositor layer that cuts the holes and the panel drawing; handpeek has the app (`src/holes/holes_main.cpp`), its
   panel and settings.
-- Tests of the room calibration, on a PC: `tools/calib_test.sh`.
+- Tests of the room calibration, on a PC: `tools/calib_test.sh`. The panel's picture above: `tools/render_panel.sh`.
 - Build for the Frame: `scripts/build-arm64.sh` (x86_64 Linux / WSL; needs
   `cmake ninja-build g++-aarch64-linux-gnu patchelf`).
 - Build, copy and install on the headset in one step from Windows:

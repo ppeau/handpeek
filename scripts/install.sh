@@ -96,7 +96,7 @@ PY
   fi
   rm -f "${HOME}/.local/share/applications/handpeek.desktop"
   find "$BIN" -maxdepth 1 -name 'handpeek*' -type l -delete 2>/dev/null || true
-  rm -rf "${PREFIX:?}" "${HOME:?}/.config/handpeek"
+  rm -rf "${PREFIX:?}" "${HOME:?}/.config/handpeek" "/run/user/$(id -u)"/handpeek-icon-*.png "/run/user/$(id -u)/handpeek-holes"
   if [ "$PEEK_RESTART" = 1 ]; then say "removed. Restart SteamVR once to unload its compositor layer and camera library."
   else say "removed. Zonepeek still uses the hand tracker and the compositor layer: they stay."; fi
   if [ -d "${HOME}/.local/share/vrboot" ]; then
@@ -179,6 +179,12 @@ find "$BIN" -maxdepth 1 -type l -name 'handpeek*' ! -exec test -e {} \; -delete 
 # boot, stops by itself) and the camera library it needs (see share/handpeek/engine-install.sh).
 . "$PREFIX/current/share/handpeek/engine-install.sh"
 peek_install_engine handpeek
+# "Start with SteamVR" turned on with an earlier version: its service gets the same clean-up as the menu entry
+AUTO="${HOME}/.config/systemd/user/handpeek-autostart.service"
+if [ -f "$AUTO" ] && ! grep -q peek-settle "$AUTO"; then
+  sed -i 's|--collect |--collect --property=ExecStopPost=%h/.local/share/peekengine/bin/peek-settle |' "$AUTO"
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+fi
 
 # handpeek's variants of the compositor's shaders, made now from this headset's own files: the compositor picks them
 # up when it next starts.
@@ -195,7 +201,7 @@ cat > "${HOME}/.local/share/applications/handpeek.desktop" <<EOF
 Type=Application
 Name=Handpeek
 Comment=Passthrough holes around the hands
-Exec=/usr/bin/systemd-run --user --unit=handpeek-holes --collect $PREFIX/current/bin/handpeek-holes
+Exec=/usr/bin/systemd-run --user --unit=handpeek-holes --collect --property=ExecStopPost=${HOME}/.local/share/peekengine/bin/peek-settle $PREFIX/current/bin/handpeek-holes
 Icon=$PREFIX/current/share/handpeek/handpeek.png
 Terminal=false
 Categories=Utility;
