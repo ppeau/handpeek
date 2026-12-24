@@ -12,7 +12,9 @@
 # Installs into ~/.local/share/handpeek (no root needed, SteamOS root is read-only):
 #   versions/<tag>/   each installed version
 #   current -> versions/<tag>
-#   ~/.local/bin/handpeek-probe -> current/bin/handpeek-probe
+#   ~/.local/bin/handpeek-* -> current/bin/handpeek-*
+# The parts shared with Zonepeek (hand tracker, compositor layer, camera library) go into ~/.local/share/peekengine: see
+# share/handpeek/engine-install.sh. The last of the two apps removed takes them away.
 set -euo pipefail
 
 REPO="ppeau/handpeek"
@@ -33,10 +35,22 @@ old_handpeek() { [ -x "$PREFIX/current/bin/handpeek-holes" ] && ! grep -qa -- --
 if [ "${1:-}" = "--uninstall" ]; then
   # Quitting handpeek closes the holes, stops its tracker, starts again a tracker it paused, and turns the setting
   # back off if it turned it on.
-  systemctl --user stop handpeek-holes.service handpeek-tracker.service >/dev/null 2>&1 || true
+  systemctl --user stop handpeek-holes.service >/dev/null 2>&1 || true
+  if pkill -TERM -x handpeek-holes 2>/dev/null; then  # started from SteamVR's menu: not that service
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x handpeek-holes >/dev/null || break; sleep 0.5; done
+  fi
+  systemctl --user stop handpeek-tracker.service >/dev/null 2>&1 || true
   # "Start with SteamVR", if the user turned it on in the panel
   systemctl --user disable --now handpeek-autostart.service >/dev/null 2>&1 || true
   rm -f "${HOME}/.config/systemd/user/handpeek-autostart.service"
+  PEEK_RESTART=1
+  ENGINE="$PREFIX/current/share/handpeek/engine-install.sh"
+  if [ -f "$ENGINE" ] && grep -q '^peek_unregister()' "$ENGINE"; then  # 2.0 and later
+    PEEK_RESTART=0
+    . "$ENGINE"
+    peek_unregister handpeek       # SteamVR forgets the app; the passthrough setting goes back off if nothing else needs it
+    peek_uninstall_engine handpeek  # the shared parts go if Zonepeek doesn't use them
+  else  # 1.x
   if old_handpeek; then mkdir -p "$(dirname "$MARK")"; touch "$MARK"; fi
   if pgrep -x vrserver >/dev/null 2>&1; then
     if [ -f "$MARK" ]; then
@@ -75,19 +89,16 @@ edit("steamvr.vrsettings", alpha_off)
 edit("appconfig.json", forget_app)
 PY
   fi
-  if [ -f "$PREFIX/current/share/handpeek/engine-install.sh" ]; then
-    . "$PREFIX/current/share/handpeek/engine-install.sh"
-    peek_uninstall_engine handpeek
-  else
-    UNITS="${HOME}/.config/systemd/user"
-    rm -f "${HOME}/.local/share/vulkan/implicit_layer.d/handpeek_holes.json" "${UNITS}/handpeek-tracker.service" \
-          "${UNITS}/steamvr.service.d/handpeek-camtap.conf" "${UNITS}/steamvr.service.d/handpeek-camtap.conf.off"
-    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  UNITS="${HOME}/.config/systemd/user"
+  rm -f "${HOME}/.local/share/vulkan/implicit_layer.d/handpeek_holes.json" "${UNITS}/handpeek-tracker.service" \
+        "${UNITS}/steamvr.service.d/handpeek-camtap.conf" "${UNITS}/steamvr.service.d/handpeek-camtap.conf.off"
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
   fi
   rm -f "${HOME}/.local/share/applications/handpeek.desktop"
   find "$BIN" -maxdepth 1 -name 'handpeek*' -type l -delete 2>/dev/null || true
   rm -rf "${PREFIX:?}" "${HOME:?}/.config/handpeek"
-  say "removed. Restart SteamVR once to unload its compositor layer and camera library."
+  if [ "$PEEK_RESTART" = 1 ]; then say "removed. Restart SteamVR once to unload its compositor layer and camera library."
+  else say "removed. Zonepeek still uses the hand tracker and the compositor layer: they stay."; fi
   if [ -d "${HOME}/.local/share/vrboot" ]; then
     say "vrboot (set up from handpeek's panel) is kept. To remove it too:"
     say "  curl -fsSL https://raw.githubusercontent.com/ppeau/vrboot/main/scripts/install.sh | bash -s -- --uninstall"
@@ -143,12 +154,18 @@ fi
 # Updating from a handpeek that left the setting on: the new one turns it off when it quits.
 if old_handpeek; then mkdir -p "$(dirname "$MARK")"; touch "$MARK"; fi
 
+# A Handpeek that runs is closed: it would go on with its old parts.
+systemctl --user stop handpeek-holes.service >/dev/null 2>&1 || true
+if pkill -TERM -x handpeek-holes 2>/dev/null; then  # started from SteamVR's menu: not that service
+  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x handpeek-holes >/dev/null || break; sleep 0.5; done
+fi
+
 DEST="$PREFIX/versions/$TAG"
 rm -rf "$DEST"; mkdir -p "$DEST"
 tar -xzf "$TMP/$ASSET" -C "$DEST" --strip-components=1
 ln -sfn "$DEST" "$PREFIX/current"
 mkdir -p "$BIN"
-for exe in "$PREFIX"/current/bin/*; do ln -sfn "$PREFIX/current/bin/$(basename "$exe")" "$BIN/$(basename "$exe")"; done
+for exe in "$PREFIX"/current/bin/handpeek*; do ln -sfn "$PREFIX/current/bin/$(basename "$exe")" "$BIN/$(basename "$exe")"; done
 
 # Leftovers of handpeek's earlier experiments (disc overlay): removed, no longer shipped.
 if [ -f "${HOME}/.config/systemd/user/handpeek.service" ]; then
@@ -158,10 +175,10 @@ fi
 systemctl --user daemon-reload >/dev/null 2>&1 || true
 find "$BIN" -maxdepth 1 -type l -name 'handpeek*' ! -exec test -e {} \; -delete 2>/dev/null || true
 
-# The engine: the compositor layer for the holes, the hand tracker (started and stopped by handpeek, never at boot)
-# and the camera library it needs (see share/handpeek/engine-install.sh). Replaces Zonepeek if it is installed.
+# The parts shared with Zonepeek: the compositor layer for the holes, the hand tracker (started by the apps, never at
+# boot, stops by itself) and the camera library it needs (see share/handpeek/engine-install.sh).
 . "$PREFIX/current/share/handpeek/engine-install.sh"
-peek_install_engine handpeek Handpeek
+peek_install_engine handpeek
 
 # handpeek's variants of the compositor's shaders, made now from this headset's own files: the compositor picks them
 # up when it next starts.
@@ -193,4 +210,5 @@ fi
 ls -1dt "$PREFIX"/versions/* 2>/dev/null | tail -n +4 | xargs -r rm -rf
 
 say "installed $TAG -> $DEST"
-say "restart SteamVR once, then start Handpeek from the Steam menu: + > Launch a program > Handpeek"
+[ "$PEEK_RESTART" = 1 ] && say "restart SteamVR once so it loads what changed"
+say "start Handpeek from the Steam menu: + > Launch a program > Handpeek"

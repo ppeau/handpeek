@@ -24,7 +24,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: engine/build/tracker-arm64/deps
-          key: tracker-deps-${{ hashFiles('engine/scripts/build-tracker-arm64.sh') }}
+          key: tracker-deps-${{ hashFiles('engine/scripts/build-tracker-arm64.sh', 'engine/scripts/build-opencv.sh') }}
       - name: Build
         run: bash scripts/build-arm64.sh
       - uses: actions/upload-artifact@v4

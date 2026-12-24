@@ -1,0 +1,54 @@
+{
+  "controller_type": "frame_controller",
+  "bindings": {
+    "/actions/calibration": {
+      "sources": [
+        {
+          "path": "/user/hand/right/input/a",
+          "mode": "button",
+          "inputs": { "click": { "output": "/actions/calibration/in/next" }, "touch": { "output": "/actions/calibration/in/held" } }
+        },
+        {
+          "path": "/user/hand/right/input/b",
+          "mode": "button",
+          "inputs": { "click": { "output": "/actions/calibration/in/abandon" }, "touch": { "output": "/actions/calibration/in/held" } }
+        },
+        {
+          "path": "/user/hand/right/input/x",
+          "mode": "button",
+          "inputs": { "touch": { "output": "/actions/calibration/in/held" } }
+        },
+        {
+          "path": "/user/hand/right/input/y",
+          "mode": "button",
+          "inputs": { "touch": { "output": "/actions/calibration/in/held" } }
+        },
+        {
+          "path": "/user/hand/right/input/grip",
+          "mode": "button",
+          "inputs": { "touch": { "output": "/actions/calibration/in/held" } }
+        },
+        {
+          "path": "/user/hand/right/input/trigger",
+          "mode": "button",
+          "inputs": { "touch": { "output": "/actions/calibration/in/held" } }
+        },
+        {
+          "path": "/user/hand/right/input/thumbrest",
+          "mode": "button",
+          "inputs": { "touch": { "output": "/actions/calibration/in/held" } }
+        },
+        {
+          "path": "/user/hand/right/input/thumbstick",
+          "mode": "joystick",
+          "inputs": { "touch": { "output": "/actions/calibration/in/held" } }
+        },
+        {
+          "path": "/user/hand/right/input/bumper",
+          "mode": "button",
+          "inputs": { "touch": { "output": "/actions/calibration/in/held" } }
+        }
+      ]
+    }
+  }
+}

@@ -17,6 +17,8 @@ for tool in cmake ninja aarch64-linux-gnu-g++; do
   }
 done
 
+[ -f "$ROOT/engine/third_party/umeframe/CMakeLists.txt" ] || { echo "missing engine/ or its tracker - run: git submodule update --init --recursive" >&2; exit 1; }
+bash "$ROOT/engine/scripts/build-opencv.sh" arm64  # for recognising the room (once)
 cmake -S "$ROOT" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE="$ROOT/engine/cmake/toolchain-aarch64-linux.cmake"
@@ -27,7 +29,6 @@ cmake --install "$BUILD" --prefix "$STAGE"
 git -C "$ROOT" describe --tags --always --dirty 2>/dev/null > "$STAGE/VERSION" || echo dev > "$STAGE/VERSION"
 
 # The engine's run-time parts: the hand tracker, its libraries, models and settings (see engine/scripts/pack-engine.sh)
-[ -f "$ROOT/engine/third_party/umeframe/CMakeLists.txt" ] || { echo "missing engine/ or its tracker - run: git submodule update --init --recursive" >&2; exit 1; }
 bash "$ROOT/engine/scripts/pack-engine.sh" handpeek "$STAGE"
 
 mkdir -p "$DIST"

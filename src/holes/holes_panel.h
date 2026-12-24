@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "calib/room_card.h"
 #include "overlay/settings.h"
 #include "ui/ui_paint.h"
 
@@ -20,13 +21,7 @@ struct HoleStatus {
     bool compositor = false;  // the PC stream is being drawn right now (with handpeek's shader)
     int link = 1;             // 0 PC stream here, 1 not drawn yet / headset off the head / reconnecting, 2 lost
     bool camera = true;       // SteamVR's camera (Arcturus Camera) is on: the passthrough in the holes needs it
-    int calib_lead = 0;       // room calibration starts in this many seconds (0: not waiting)
-    int calib_left = 0;       // room calibration running: seconds left (0: not running)
-    int calib_show_left = 0;  // second part (hands in view): seconds left (0: not running)
-    bool calib_wait = false;  // waiting for the tracker's report
-    std::string room_note;    // summary of the last calibration
-    bool calibrated = false;  // the room was calibrated once
-    int room_spots = 0;       // not-a-hand spots found by the calibration
+    peek::RoomCard room;      // the room calibration: in place here, being put back, none here, or running
 };
 
 // SteamVR on the PC through vrboot (vrboot_link.h), for the card under Quit.
@@ -38,7 +33,7 @@ struct PcCard {
 
 class HolesPanel {
 public:
-    static constexpr int kW = 1440, kH = 1110;
+    static constexpr int kW = 1440, kH = 1110 + peek::RoomCard::kH - 124;
     std::string version;  // shown at the bottom ("v1.2.0"), from the install's VERSION file
 
     // The icon in the dashboard's bottom bar, drawn like SteamVR's own (measured on the headset): a grey glyph, no
@@ -162,9 +157,12 @@ public:
                          HoleAction::Ghost});
 
         const float ry = gy + ah + 16;
-        room_card(m, ry, kW - 2 * m, 124, st);
+        float b[4];
+        if (st.room.draw(c_, m, ry, kW - 2 * m, b))
+            hits_.push_back({static_cast<int>(b[0]) - 10, static_cast<int>(b[1]) - 10, static_cast<int>(b[2]) + 20, static_cast<int>(b[3]) + 20,
+                             HoleAction::Calibrate});
 
-        const float py = ry + 124 + 16;
+        const float py = ry + peek::RoomCard::kH + 16;
         pc_card(m, py, kW - 2 * m, 124, pc, st.link == 0);
 
         if (!version.empty()) {  // small, at the bottom: which version this is
@@ -196,47 +194,6 @@ private:
         int x, y, w, h;
         HoleAction a;
     };
-
-    // Room calibration: 20 s with the hands out of view, looking around, to find what the tracker takes for a hand.
-    void room_card(float x, float y, float w, float h, const HoleStatus& st) {
-        const UiFonts& f = UiFonts::get();
-        const Rgba green{52, 199, 89, 255}, amber{229, 179, 59, 255};
-        paint::rrect(c_, x, y, w, h, 20, kCard);
-        std::string title = "Room calibration", sub, label = "Calibrate";
-        Rgba dot = kMuted, fill = kAccent;
-        if (st.calib_lead) {
-            title = "Sit as you play, hide your hands";
-            sub = "Starting in " + std::to_string(st.calib_lead) + " s (leave this open)", label = "Stop", fill = kButton, dot = amber;
-        } else if (st.calib_left) {
-            title = "Look around as in a game";
-            sub = "Hands hidden: " + std::to_string(st.calib_left) + " s left", label = "Stop", fill = kButton, dot = amber;
-        } else if (st.calib_show_left) {
-            title = "Show your hands and play";
-            sub = "Act as in a game: " + std::to_string(st.calib_show_left) + " s", label = "Stop", fill = kButton, dot = amber;
-        } else if (st.calib_wait) {
-            title = "Room calibration", sub = "Finishing…", label = "Stop", fill = kButton, dot = amber;
-        } else if (st.calibrated) {
-            sub = !st.room_note.empty() ? st.room_note
-                  : st.room_spots       ? std::to_string(st.room_spots) + (st.room_spots > 1 ? " spots" : " spot") + " that aren't hands"
-                                        : "Nothing here looks like a hand";
-            label = "Again", dot = green;
-        } else {
-            sub = "Tunes hand tracking to where you play: 50 s";
-        }
-        paint::circle(c_, x + 34, y + 46, 9, dot);
-        const float bw = 190, bh = 76, bx = x + w - bw - 22, by = y + (h - bh) / 2;
-        const float room = bx - (x + 56) - 16;  // texts stop before the button: smaller if they must
-        float ts = 29, ss = 24;
-        while (ts > 20 && f.bold.width(title, ts) > room) ts -= 1;
-        while (ss > 17 && f.regular.width(sub, ss) > room) ss -= 1;
-        f.bold.draw(c_, x + 56, y + 56, title, ts, kWhite);
-        f.regular.draw(c_, x + 56, y + 98, sub, ss, kMuted);
-        paint::rrect(c_, bx, by, bw, bh, bh / 2, fill);
-        const float lw = f.bold.width(label, 30);
-        f.bold.draw(c_, bx + (bw - lw) / 2, by + bh / 2 + f.bold.cap_height(30) / 2, label, 30, kWhite);
-        hits_.push_back({static_cast<int>(bx) - 10, static_cast<int>(by) - 10, static_cast<int>(bw) + 20, static_cast<int>(bh) + 20,
-                         HoleAction::Calibrate});
-    }
 
     // SteamVR on the PC: start or restart it from here through vrboot, or set vrboot up.
     void pc_card(float x, float y, float w, float h, const PcCard& pc, bool streaming) {
@@ -353,49 +310,6 @@ private:
 
     Canvas c_{kW, kH};
     std::vector<Hit> hits_;
-};
-
-// What to do during the room calibration, shown big in front of the eyes (an overlay that follows the head), so
-// it can't be missed whatever the user looks at. step: 0 get ready, 1 hands hidden, 2 hands in view, 3 finishing,
-// 4 done (note: the result).
-class CalibGuide {
-public:
-    static constexpr int kW = 1400, kH = 640;
-    const Canvas& draw(int step, int secs_left, float done_share, const std::string& note) {
-        const UiFonts& f = UiFonts::get();
-        const Rgba bg{14, 20, 27, 238}, card{31, 35, 41, 255}, text{220, 222, 223, 255}, muted{139, 146, 154, 255},
-            white{255, 255, 255, 255}, accent{26, 159, 255, 255}, green{52, 199, 89, 255}, track{61, 68, 80, 255};
-        c_ = Canvas(kW, kH);
-        paint::rrect(c_, 0, 0, kW, kH, 48, bg);
-        const char* part = step <= 1 ? "PART 1 OF 2" : step == 2 ? "PART 2 OF 2" : "";
-        f.bold.draw(c_, 70, 100, "HANDPEEK  ·  ROOM CALIBRATION", 34, accent);
-        if (*part) f.bold.draw(c_, kW - 70 - f.bold.width(part, 34), 100, part, 34, muted);
-        std::string title, sub;
-        switch (step) {
-            case 0: title = "Sit as you play, then hide your hands", sub = "In your seat, rig or desk. Starting in a moment"; break;
-            case 1: title = "Keep them hidden, look around", sub = "Turn your head as you do in a game: left, right, down"; break;
-            case 2: title = "Show your hands and play", sub = "Act as if you were playing: stick, wheel, mouse, armrests"; break;
-            case 3: title = "Finishing…", sub = "Hand tracking restarts: about 3 seconds"; break;
-            default: title = "Done", sub = note; break;
-        }
-        float ts = 78;
-        while (ts > 44 && f.bold.width(title, ts) > kW - 140 - (step <= 2 ? 220 : 0)) ts -= 2;
-        f.bold.draw(c_, 70, 250, title, ts, step >= 4 ? green : white);
-        f.regular.draw(c_, 70, 330, sub, 40, text);
-        if (step <= 2) {  // the seconds left, big, on the right
-            const std::string n = std::to_string(secs_left);
-            f.bold.draw(c_, kW - 70 - f.bold.width(n, 150), 300, n, 150, white);
-            paint::rrect(c_, 70, 400, kW - 140, 20, 10, track);
-            paint::rrect(c_, 70, 400, std::max(20.0f, (kW - 140) * std::clamp(done_share, 0.0f, 1.0f)), 20, 10, accent);
-        }
-        paint::rrect(c_, 70, 470, kW - 140, 110, 24, card);
-        f.regular.draw(c_, 100, 516, "You don't need to see your room: the tracking cameras see it anyway.", 30, muted);
-        f.regular.draw(c_, 100, 558, "To stop: open the dashboard, then Stop in Handpeek's panel.", 30, muted);
-        return c_;
-    }
-
-private:
-    Canvas c_{kW, kH};
 };
 
 }  // namespace handpeek

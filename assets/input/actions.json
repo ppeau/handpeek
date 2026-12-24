@@ -1,0 +1,22 @@
+{
+  "default_bindings": [
+    { "controller_type": "frame_controller", "binding_url": "bindings_frame_controller.json" }
+  ],
+  "actions": [
+    { "name": "/actions/calibration/in/next", "type": "boolean" },
+    { "name": "/actions/calibration/in/abandon", "type": "boolean" },
+    { "name": "/actions/calibration/in/held", "type": "boolean" }
+  ],
+  "action_sets": [
+    { "name": "/actions/calibration", "usage": "leftright" }
+  ],
+  "localization": [
+    {
+      "language_tag": "en_US",
+      "/actions/calibration": "Room calibration",
+      "/actions/calibration/in/next": "Next (hold)",
+      "/actions/calibration/in/abandon": "Abandon (hold)",
+      "/actions/calibration/in/held": "Controller in the hand"
+    }
+  ]
+}

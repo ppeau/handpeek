@@ -27,7 +27,7 @@ steam-frame-chroma-key — https://github.com/spyjacob/steam-frame-chroma-key
   SOFTWARE.
 
 UmeFrame — https://github.com/Minty245/UmeFrame
-  Used as: engine/third_party/umeframe (a git submodule: the handpeek branch of the fork https://github.com/ppeau/UmeFrame, see engine/third_party/UMEFRAME_VENDORED.md); handpeek-tracker and
+  Used as: engine/third_party/umeframe (a git submodule: the handpeek branch of the fork https://github.com/ppeau/UmeFrame, see engine/third_party/UMEFRAME_VENDORED.md); peek-trackerd and
   libhandpeek_camtap.so are built from it, and its hand packet format and JSON reader are compiled into
   handpeek-holes. Its own third-party parts keep their licences
   (engine/third_party/umeframe/third_party/*).
@@ -141,5 +141,9 @@ Ultraleap GenericHand — https://www.ultraleap.com (package com.ultraleap.track
   re-targeted onto the OpenXR hand joints, wrist fade). The glassy look is UmeFrame's own shader.
 
 ONNX Runtime (MIT, Copyright Microsoft Corporation) and ncnn (BSD 3-Clause, Copyright Tencent) are built into
-handpeek-tracker; their licences ship as share/doc/handpeek/LICENSE.onnxruntime (with
+peek-trackerd; their licences ship as share/doc/handpeek/LICENSE.onnxruntime (with
 ThirdPartyNotices.onnxruntime.txt) and LICENSE.ncnn.
+
+OpenCV 4.10 — https://github.com/opencv/opencv
+  Apache License 2.0 (share/doc/handpeek/LICENSE.opencv). Its core, imgproc, flann, features2d and calib3d modules are
+  built into handpeek-holes, to recognise the room.

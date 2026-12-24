@@ -40,7 +40,8 @@ them, and the rest of the view stays the game.
 - The headset's camera turned on in SteamVR's settings (SteamVR lists it as "Arcturus Camera"): the holes show its
   passthrough picture. handpeek's panel warns when it is off.
 
-Nothing else to install: handpeek brings its own hand tracker, which runs only while handpeek does.
+Nothing else to install: handpeek brings its own hand tracker, which runs only while an app uses it. Handpeek works
+together with Zonepeek (passthrough zones you draw in your room): both share one hand tracker and one learned room.
 
 ## Install / update
 
@@ -51,8 +52,8 @@ curl -fsSL https://raw.githubusercontent.com/ppeau/handpeek/main/scripts/install
 ```
 
 Run it again to update. Everything goes in your home folder (`~/.local/share/handpeek`, no root, nothing of
-SteamOS is modified): handpeek, its hand tracker and the tracker's models. **Restart SteamVR once** after the
-first install. The one SteamVR setting handpeek uses is on only while handpeek runs (see
+SteamOS is modified), and the parts shared with Zonepeek (the hand tracker and its models, the compositor layer) in
+`~/.local/share/peekengine`. **Restart SteamVR once** after the first install, and when the installer says so. The one SteamVR setting handpeek uses is on only while handpeek runs (see
 [Power use](#power-use)).
 
 ## Use
@@ -77,7 +78,8 @@ first install. The one SteamVR setting handpeek uses is on only while handpeek r
      back after SteamVR restarts; if you close it, it stays off until SteamVR starts again.
    - **Glowing hands** — off at first. On, a glowing violet hand is drawn over each hand the tracker follows, all
      the time, so you see what it sees. (It is always shown during the room calibration's second part.)
-   - **Room calibration** — tunes hand tracking to where you play (see below). The card shows what it found.
+   - **Room calibration** — tunes hand tracking to where you play (see below). The card shows how much of the room was
+     checked, what it remembers, and how many false hands it stopped today.
    - **SteamVR on the PC** — SteamVR's state on the PC, with **Start** or **Restart**, when
      [vrboot](https://github.com/ppeau/vrboot) is set up (optional, see below)
 
@@ -98,26 +100,45 @@ Settings are kept in `~/.config/handpeek/` (`handpeek.conf`, `holes.conf`).
 ## Room calibration (play position)
 
 Do it once where you play, sitting as you play: in your seat, your sim rig or at your desk. Tap **Calibrate** in
-Handpeek's panel; a guide in front of you counts down (about 50 s):
+Handpeek's panel, then close SteamVR's menu. A card in front of you says what to do. It waits for you: hold **A** on the right
+controller for a second to go on.
 
-<img src="docs/calibration.png" alt="The calibration guide: Show your hands and play" width="600">
+<img src="docs/calibration.png" alt="The cards: look around with your hands hidden, then show your hands" width="800">
 
-1. **Sit as you play, then hide your hands, and look around as in a game.** Anything the tracker takes for a hand
-   now is something in your room: Handpeek remembers it and doesn't cut a hole there.
-2. **Show your hands and play.** Act as if you were playing: hands on your stick, wheel, mouse or armrests, moving as
-   in a game. A glowing hand shows you what the tracker sees. Handpeek learns **where your hands are when you
-   play**, and how well the tracker recognises them there.
+1. **Hide your hands and look around.** Put your hands behind you with the controller, then hold A. Turn your head
+   slowly, left and right, up and down. The wheel shows the 15 parts of your room: the outer ring is up, the inner one
+   down, and the white dot is where you look. A part turns green once you really looked there and the hand tracker searched
+   it; nothing passes by itself. If you can't turn that far, hold A to skip the rest: it stays grey. Anything the tracker
+   takes for a hand now is something in your room: its part turns orange, and Handpeek remembers it. It also learns your
+   room, unless it knows it already.
+2. **Hold your controls.** Put the controller down (or hold A to keep it, if you play with the controllers). Handpeek sees
+   that it is down and counts 3, 2, 1. Then hold what you play with: stick, wheel, mouse or keyboard. A glowing hand shows
+   you what the tracker sees. The bar fills while your hands are seen (15 seconds in all). Handpeek learns **where your
+   hands are when you play**, and how well the tracker recognises them there.
+
+To give up, hold **B** for 2 seconds: nothing is saved, and the calibration you had before stays. Opening SteamVR's menu
+pauses it (the panel then has an **Abandon** button); closing the menu goes on.
 
 Then:
 
+- **At the things it remembers** (a crumpled tissue, a lamp), a hole needs a clear, high "this is a hand" score. On
+  two recordings of a real desk, the hole a tissue opened by mistake went from 10.5 s to 0, and from 23.4 s to 1.2 s.
 - **Where your hands go when you play**, a hole opens more easily: a hand gripping a stick or resting on a mouse is
   harder for the tracker to recognise.
-- **Far from those places** (beside your seat, close to your face), a hole needs a clear, high "this is a hand"
-  score, and something that just stays still there is no longer enough: that is where false hands come from.
+- **Far from those places** (beside your seat, close to your face), a hole needs that high score too, and something that
+  just stays still there is no longer enough.
 - The tracker also starts from your hand's size.
 
-Moved your seat or set up somewhere else? Calibrate again. Without a calibration Handpeek works as before. The
-calibration is kept in `~/.config/handpeek/room.conf` and `tracker.user.conf`; delete them to forget it.
+**It follows your room.** SteamVR's tracking space moves each time SteamVR restarts. Handpeek recognises your room with
+the headset's lower cameras and puts the calibration back in place by itself, usually in a few seconds; until then the
+holes work with the normal rules. Each room you calibrate is remembered. In a room it doesn't know, the panel says **Room not
+calibrated here**. No picture is kept, and nothing leaves the headset: only points to recognise the room by.
+
+The calibration is shared with Zonepeek: do it once, in either app.
+
+Moved your seat? Calibrate again. The calibrations are in `~/.config/peekengine/rooms`, the learned rooms in
+`~/.config/peekengine`; delete them to forget them. A calibration made with Handpeek 1.x can't be put back in place:
+calibrate once after the update.
 
 ## Start or restart SteamVR on the PC from the headset (optional)
 
@@ -140,14 +161,15 @@ twice). Windows PCs only.
   wherever the streamed picture's alpha is below 1 ([openvr#1926](https://github.com/ValveSoftware/openvr/issues/1926)).
   handpeek turns it on when it starts and off when it quits (it takes effect in about 30 s, without restarting
   SteamVR). If something else had turned it on, handpeek leaves it on.
-- `libhandpeek_holes_layer.so` is a Vulkan layer that loads only into `vrcompositor`. When the compositor loads two
+- `libpeek_holes_layer.so` is a Vulkan layer that loads only into `vrcompositor`. When the compositor loads two
   of its shaders (the PC-stream shader and the foveal-sharpening one), the layer uses variants instead that write
   an alpha of 0 in the holes, with the hole positions read from shared memory.
 - The variants are generated **on the headset, from its own shader files**, when handpeek starts
   (`engine/tools/holes/gen_holes_spv.py`, with SteamOS's `spirv-dis`/`spirv-as`). No SteamVR file is shipped.
-- `handpeek-tracker` finds and follows the hands in the Frame's cameras (it gets their pictures through a small
+- `peek-tracker` finds and follows the hands in the Frame's cameras (it gets their pictures through a small
   library loaded into SteamVR's camera service, which does nothing while the tracker is stopped). `handpeek-holes`
-  starts it, sends it the head pose, projects each hand into each eye, and feeds the layer; quitting stops it.
+  starts it if it isn't running, projects each hand into each eye, and feeds the layer. The tracker stops by itself
+  once no app uses it.
 - False hands: a hole opens only on a hand the tracker's own "is this a hand?" check scores high, or that is found
   again where a hand just was, or that rests still. Lamps, window light or reflections that the tracker keeps
   taking for a hand are learned while you play (no setup): in that direction, only a high check opens a hole. The
@@ -173,7 +195,7 @@ desktop, sitting still, 30 s per line:
 
 - The setting that lets the passthrough show through the holes keeps the headset computing the passthrough depth
   mesh all the time: about **3 W**, holes or not.
-- The hand tracker adds **1.2 to 1.9 W**, more when hands are in view. It runs only while handpeek runs.
+- The hand tracker adds **1.2 to 1.9 W**, more when hands are in view. It runs only while an app uses it: Handpeek and Zonepeek together run one tracker.
 - So handpeek costs about **4 to 5 W** while it runs, and nothing once you quit it (since v1.1.1; earlier versions
   left the setting on, see [uninstall](#turn-off--uninstall)).
 
@@ -226,7 +248,8 @@ a command into PowerShell: one going around runs a remote script.
   ```
 
   It quits handpeek, turns `camera/forceSceneAlphaBlending` back off if handpeek turned it on, removes handpeek
-  from SteamVR's apps and deletes all its files. Then restart SteamVR. If you set up vrboot from handpeek's panel,
+  from SteamVR's apps and deletes all its files. The parts shared with Zonepeek stay as long as Zonepeek is
+  installed. Then restart SteamVR if it says so. If you set up vrboot from handpeek's panel,
   it stays; the uninstall tells you how to remove it too.
 - Uninstalled an earlier version by hand? The setting may still be on and cost about 3 W. Turn it off on the
   headset (takes effect in about 30 s, no restart needed):
@@ -243,6 +266,7 @@ a command into PowerShell: one going around runs a remote script.
   with `git clone --recurse-submodules`, or run `git submodule update --init --recursive`). The engine has the hand tracker, the
   compositor layer that cuts the holes and the panel drawing; handpeek has the app (`src/holes/holes_main.cpp`), its
   panel and settings.
+- Tests of the room calibration, on a PC: `tools/calib_test.sh`.
 - Build for the Frame: `scripts/build-arm64.sh` (x86_64 Linux / WSL; needs
   `cmake ninja-build g++-aarch64-linux-gnu patchelf`).
 - Build, copy and install on the headset in one step from Windows:
@@ -256,7 +280,8 @@ a command into PowerShell: one going around runs a remote script.
 - The hand tracker (in peekengine) is built from [UmeFrame](https://github.com/Minty245/UmeFrame) (MIT), through our fork [ppeau/UmeFrame](https://github.com/ppeau/UmeFrame/tree/handpeek): one commit per change, to send back to UmeFrame.
   Its models: [UmeTrack](https://github.com/facebookresearch/UmeTrack) by Meta (CC BY-NC 4.0: non-commercial
   use; converted for the Frame, see `engine/assets/tracker/models/umetrack/ATTRIBUTION.txt`) and MediaPipe's hand models
-  (Apache 2.0). It runs on ONNX Runtime (MIT) and ncnn (BSD 3-Clause).
+  (Apache 2.0). It runs on ONNX Runtime (MIT) and ncnn (BSD 3-Clause). The room is
+  recognised with OpenCV (Apache 2.0).
 - The glowing hand is Ultraleap's GenericHand model (Apache 2.0), as converted by UmeFrame.
 
 Full notices in [NOTICE](NOTICE).
