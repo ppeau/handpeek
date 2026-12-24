@@ -772,6 +772,10 @@ int main(int argc, char** argv) {
     }
     handpeek::HoleStatus status;
     Dot shown_dot = Dot::None;
+    // The bar sometimes misses an icon change (two in the same second at start, measured 2026-12-21: it then shows a
+    // question mark until the next change). The icon is set again 2 s after each change and each time the dashboard
+    // opens.
+    int64_t icon_again_ns = 0;
     handpeek::VrbootLink vrboot;  // SteamVR on the PC, through vrboot when it is installed
     vrboot.start();
     handpeek::VrbootLink::Status pc_status;
@@ -830,7 +834,13 @@ int main(int argc, char** argv) {
             if (ev.eventType == vr::VREvent_Quit) {
                 vr::VRSystem()->AcknowledgeQuit_Exiting();
                 g_stop = true;
+            } else if (ev.eventType == vr::VREvent_DashboardActivated && shown_dot != Dot::None) {
+                icon_again_ns = now + 500000000LL;
             }
+        if (icon_again_ns && now > icon_again_ns) {
+            icon_again_ns = 0;
+            if (shown_dot != Dot::None) show_icon(shown_dot);
+        }
         while (panel_ov != vr::k_ulOverlayHandleInvalid && ov->PollNextOverlayEvent(panel_ov, &ev, sizeof(ev))) {
             if (ev.eventType == vr::VREvent_OverlayClosed) {  // "Close" in the bar: the same as Quit Handpeek
                 log("closed from the dashboard's bar");
@@ -935,6 +945,7 @@ int main(int argc, char** argv) {
                     log("icon: %s%s", dot == Dot::Green ? "green" : dot == Dot::Orange ? "orange" : dot == Dot::Red ? "red" : "no square",
                         ok ? "" : " (not shown)");
                     shown_dot = dot;
+                    icon_again_ns = now + 2000000000LL;
                 }
             }
             if (st.link == 2) {  // warn, then every 5 min while it lasts
