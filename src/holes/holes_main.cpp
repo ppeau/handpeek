@@ -280,16 +280,6 @@ bool stream_live(int64_t now) {
     return t > 0 && now - t < 1500000000LL;
 }
 
-// A SteamVR notification in the headset (seen even with the dashboard closed).
-vr::VRNotificationId notify(vr::VROverlayHandle_t owner, const char* text) {
-    if (owner == vr::k_ulOverlayHandleInvalid || !vr::VRNotifications()) return 0;
-    vr::VRNotificationId id = 0;
-    auto r = vr::VRNotifications()->CreateNotification(owner, 0, vr::EVRNotificationType_Transient, text,
-                                                        vr::EVRNotificationStyle_Application, nullptr, &id);
-    log("notification \"%s\": %d", text, static_cast<int>(r));
-    return r == vr::VRNotificationError_OK ? id : 0;
-}
-
 int main(int argc, char** argv) {
     bool verbose = false;
     float predict_s = 0.0f;
@@ -582,8 +572,10 @@ int main(int argc, char** argv) {
             }
             if (st.link == 2) {  // warn, then every 5 min while it lasts
                 if (!stream_warned_ns || now - stream_warned_ns > 300000000000LL) {
-                    stream_note = notify(panel_ov, "Handpeek: the Steam Frame is not connected to SteamVR on the "
-                                                   "PC. The holes only work in the PC stream: reconnect it.");
+                    vr::EVRNotificationError ne = vr::VRNotificationError_OK;
+                    stream_note = bar.notify(panel_ov, "Handpeek: the Steam Frame is not connected to SteamVR on the "
+                                                       "PC. The holes only work in the PC stream: reconnect it.", &ne);
+                    log("message \"not connected to SteamVR on the PC\": %d", static_cast<int>(ne));
                     stream_warned_ns = now;
                 }
             } else {
